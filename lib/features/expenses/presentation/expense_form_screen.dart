@@ -7,6 +7,9 @@ import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../../core/location/location_address_sync_service.dart';
+import '../../../core/location/location_providers.dart';
+import '../../../core/location/location_service.dart';
 import '../../../core/storage/receipt_processor.dart';
 import '../../../core/storage/receipt_providers.dart';
 import '../../../core/storage/receipt_sync_service.dart';
@@ -24,8 +27,10 @@ import '../../settings/presentation/local_settings_providers.dart';
 import '../../settings/presentation/settings_providers.dart';
 import '../domain/custom_expense_category.dart';
 import '../domain/expense.dart';
+import '../domain/expense_location.dart';
 import 'expense_category_ui.dart';
 import 'expense_providers.dart';
+import 'location_picker_sheet.dart';
 
 class ExpenseFormArgs {
   const ExpenseFormArgs({this.group, this.existing});
@@ -78,6 +83,11 @@ class _ExpenseFormScreenState extends ConsumerState<ExpenseFormScreen> {
   PickedReceipt? _newPickedReceipt;
   bool _removeExistingReceipt = false;
   bool _isProcessingReceipt = false;
+
+  // Estado da localização no formulário
+  ExpenseLocation? _location;
+  bool _isCapturingLocation = false;
+  bool _locationValidationError = false;
 
   bool get _isGroup => widget.group != null;
   bool get _isEditing => widget.existing != null;
@@ -142,6 +152,7 @@ class _ExpenseFormScreenState extends ConsumerState<ExpenseFormScreen> {
       _category = defaults.defaultCategory ?? ExpenseCategory.food;
     }
     _selectedDate = existing?.date ?? DateTime.now();
+    _location = existing?.location;
     // A forma de pagamento padrão é pessoal; formas de grupo têm outros ids.
     _selectedPaymentMethodId =
         existing?.paymentMethodId ??
@@ -181,6 +192,10 @@ class _ExpenseFormScreenState extends ConsumerState<ExpenseFormScreen> {
     } else {
       _paidByUserId = currentUserId;
       _selectedParticipantIds = {currentUserId};
+    }
+
+    if (!_isEditing) {
+      unawaited(_tryAutoCaptureCurrentLocation());
     }
   }
 
@@ -263,6 +278,67 @@ class _ExpenseFormScreenState extends ConsumerState<ExpenseFormScreen> {
     } finally {
       if (mounted) setState(() => _isProcessingReceipt = false);
     }
+  }
+
+  Future<void> _tryAutoCaptureCurrentLocation() async {
+    try {
+      final loc = await ref
+          .read(locationServiceProvider)
+          .getCurrentLocation(requestPermissionIfNeeded: false);
+      if (mounted && _location == null) {
+        setState(() {
+          _location = loc;
+          _locationValidationError = false;
+        });
+      }
+    } catch (_) {
+      // Silencioso na abertura: se permissão não foi concedida ainda ou GPS
+      // está desligado, o usuário pode acionar manualmente quando quiser.
+    }
+  }
+
+  Future<void> _captureCurrentLocation() async {
+    setState(() => _isCapturingLocation = true);
+    try {
+      final loc = await ref
+          .read(locationServiceProvider)
+          .getCurrentLocation(requestPermissionIfNeeded: true);
+      if (mounted) {
+        setState(() {
+          _location = loc;
+          _locationValidationError = false;
+        });
+      }
+    } on LocationException catch (e) {
+      _showError(e.message);
+    } catch (_) {
+      _showError('Não foi possível obter sua posição atual.');
+    } finally {
+      if (mounted) setState(() => _isCapturingLocation = false);
+    }
+  }
+
+  Future<void> _openLocationPicker() async {
+    final picked = await showLocationPickerSheet(
+      context,
+      initialLocation: _location,
+    );
+    if (picked != null && mounted) {
+      setState(() {
+        _location = picked;
+        _locationValidationError = false;
+      });
+    }
+  }
+
+  bool _isLocationRequiredFor(PaymentMethod? selectedMethod) {
+    if (!ExpenseLocation.isRequiredForPaymentMethod(selectedMethod?.type)) {
+      return false;
+    }
+    if (!_isEditing) return true;
+    // Em edições, exige se a despesa já tinha local ou se mudou para cartão.
+    final changedMethod = widget.existing?.paymentMethodId != selectedMethod?.id;
+    return changedMethod || widget.existing?.hasLocation == true;
   }
 
   Future<void> _quickAddCategory() async {
@@ -402,6 +478,15 @@ class _ExpenseFormScreenState extends ConsumerState<ExpenseFormScreen> {
       }
     }
 
+    if (_isLocationRequiredFor(selectedMethod) && _location == null) {
+      setState(() => _locationValidationError = true);
+      _showError(
+        'A localização é obrigatória para pagamentos com cartão. '
+        'Use sua posição atual (GPS) ou pesquise um local.',
+      );
+      return;
+    }
+
     final String? methodOwnerId;
     final String? methodOwnerName;
     if (selectedMethod == null) {
@@ -504,6 +589,7 @@ class _ExpenseFormScreenState extends ConsumerState<ExpenseFormScreen> {
             splitType: _isGroup ? _splitType : SplitType.equal,
             splits: item.splits,
             notes: _notesController.text.trim(),
+            location: _location,
             receiptStorageKey: receiptStorageKey,
             receiptFileName: receiptFileName,
             receiptMimeType: receiptMimeType,
@@ -514,6 +600,26 @@ class _ExpenseFormScreenState extends ConsumerState<ExpenseFormScreen> {
       }
 
       expenseRepo.saveInstallmentExpenses(expenses: expensesToSave);
+
+      if (_location != null &&
+          _location!.isAddressPending &&
+          _location!.hasCoordinates) {
+        final locationSync = ref.read(locationAddressSyncServiceProvider);
+        for (final exp in expensesToSave) {
+          unawaited(
+            locationSync.enqueue(
+              PendingLocationResolution(
+                expenseId: exp.id,
+                ownerId: ownerId,
+                groupId: widget.group?.id,
+                latitude: _location!.latitude!,
+                longitude: _location!.longitude!,
+                customName: _location!.name,
+              ),
+            ),
+          );
+        }
+      }
 
       if (firstInstallmentUpload != null) {
         unawaited(syncService.enqueueUpload(firstInstallmentUpload));
@@ -587,6 +693,7 @@ class _ExpenseFormScreenState extends ConsumerState<ExpenseFormScreen> {
       splitType: _isGroup ? _splitType : SplitType.equal,
       splits: computedSplits,
       notes: _notesController.text.trim(),
+      location: _location,
       receiptStorageKey: receiptStorageKey,
       receiptFileName: receiptFileName,
       receiptMimeType: receiptMimeType,
@@ -595,6 +702,25 @@ class _ExpenseFormScreenState extends ConsumerState<ExpenseFormScreen> {
     );
 
     expenseRepo.saveExpense(expense: expense, isNew: !_isEditing);
+
+    if (_location != null &&
+        _location!.isAddressPending &&
+        _location!.hasCoordinates) {
+      unawaited(
+        ref
+            .read(locationAddressSyncServiceProvider)
+            .enqueue(
+              PendingLocationResolution(
+                expenseId: expenseId,
+                ownerId: ownerId,
+                groupId: widget.group?.id,
+                latitude: _location!.latitude!,
+                longitude: _location!.longitude!,
+                customName: _location!.name,
+              ),
+            ),
+      );
+    }
 
     if (_newPickedReceipt != null && receiptStorageKey != null) {
       unawaited(
@@ -642,6 +768,15 @@ class _ExpenseFormScreenState extends ConsumerState<ExpenseFormScreen> {
         paymentMethods.any((m) => m.id == _selectedPaymentMethodId)
         ? _selectedPaymentMethodId
         : null;
+
+    PaymentMethod? selectedPaymentMethod;
+    for (final m in paymentMethods) {
+      if (m.id == validPaymentMethodId) {
+        selectedPaymentMethod = m;
+        break;
+      }
+    }
+    final isLocationRequired = _isLocationRequiredFor(selectedPaymentMethod);
 
     final baseCategoryOptions = ref.watch(expenseCategoryOptionsProvider);
     final categoryOptions = <ExpenseCategoryOption>[
@@ -895,8 +1030,10 @@ class _ExpenseFormScreenState extends ConsumerState<ExpenseFormScreen> {
                         ),
                       ),
                     ],
-                    onChanged: (value) =>
-                        setState(() => _selectedPaymentMethodId = value),
+                    onChanged: (value) => setState(() {
+                      _selectedPaymentMethodId = value;
+                      _locationValidationError = false;
+                    }),
                   ),
                 ),
                 if (_isGroup) ...[
@@ -917,6 +1054,11 @@ class _ExpenseFormScreenState extends ConsumerState<ExpenseFormScreen> {
                   ),
                 ],
               ],
+            ),
+            const SizedBox(height: 16),
+            _buildLocationSection(
+              theme: theme,
+              isRequired: isLocationRequired,
             ),
             if (_isGroup && paymentMethods.isEmpty)
               Padding(
@@ -1494,6 +1636,193 @@ class _ExpenseFormScreenState extends ConsumerState<ExpenseFormScreen> {
                 color: statusColor,
               ),
             ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildLocationSection({
+    required ThemeData theme,
+    required bool isRequired,
+  }) {
+    final showError = _locationValidationError && isRequired && _location == null;
+    final borderColor = showError
+        ? theme.colorScheme.error
+        : theme.colorScheme.outlineVariant;
+
+    return Card(
+      margin: EdgeInsets.zero,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(12),
+        side: BorderSide(color: borderColor, width: showError ? 1.5 : 1),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Icon(
+                  Icons.location_on_outlined,
+                  size: 20,
+                  color: showError
+                      ? theme.colorScheme.error
+                      : theme.colorScheme.primary,
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    'Localização',
+                    style: theme.textTheme.titleSmall?.copyWith(
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                ),
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 3,
+                  ),
+                  decoration: BoxDecoration(
+                    color: isRequired
+                        ? (showError
+                              ? theme.colorScheme.errorContainer
+                              : theme.colorScheme.secondaryContainer)
+                        : theme.colorScheme.surfaceContainerHighest,
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: Text(
+                    isRequired ? 'Obrigatório para cartão' : 'Opcional',
+                    style: theme.textTheme.labelSmall?.copyWith(
+                      fontWeight: FontWeight.w600,
+                      color: isRequired
+                          ? (showError
+                                ? theme.colorScheme.onErrorContainer
+                                : theme.colorScheme.onSecondaryContainer)
+                          : theme.colorScheme.onSurfaceVariant,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            if (_isGroup) ...[
+              const SizedBox(height: 4),
+              Text(
+                'Compartilhado com todos os membros do grupo.',
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: theme.colorScheme.onSurfaceVariant,
+                ),
+              ),
+            ],
+            const SizedBox(height: 10),
+            if (_location != null) ...[
+              Container(
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: theme.colorScheme.surfaceContainerHighest.withValues(
+                    alpha: 0.6,
+                  ),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Icon(
+                      _location!.isAddressPending
+                          ? Icons.gps_fixed_rounded
+                          : Icons.place_rounded,
+                      size: 20,
+                      color: theme.colorScheme.primary,
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            _location!.displayTitle,
+                            style: theme.textTheme.bodyMedium?.copyWith(
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                          if (_location!.hasName)
+                            Text(
+                              _location!.address,
+                              style: theme.textTheme.bodySmall?.copyWith(
+                                color: theme.colorScheme.onSurfaceVariant,
+                              ),
+                            ),
+                          if (_location!.isAddressPending)
+                            Padding(
+                              padding: const EdgeInsets.only(top: 4),
+                              child: Text(
+                                'Offline: endereço será resolvido ao reconectar.',
+                                style: theme.textTheme.labelSmall?.copyWith(
+                                  color: theme.colorScheme.primary,
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                    IconButton(
+                      tooltip: 'Alterar local',
+                      visualDensity: VisualDensity.compact,
+                      icon: const Icon(Icons.edit_outlined, size: 18),
+                      onPressed: _openLocationPicker,
+                    ),
+                    IconButton(
+                      tooltip: 'Remover local',
+                      visualDensity: VisualDensity.compact,
+                      icon: const Icon(Icons.close, size: 18),
+                      onPressed: () => setState(() => _location = null),
+                    ),
+                  ],
+                ),
+              ),
+            ] else ...[
+              Row(
+                children: [
+                  Expanded(
+                    child: FilledButton.tonalIcon(
+                      onPressed: _isCapturingLocation
+                          ? null
+                          : _captureCurrentLocation,
+                      icon: _isCapturingLocation
+                          ? const SizedBox(
+                              width: 16,
+                              height: 16,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          : const Icon(Icons.my_location_rounded, size: 18),
+                      label: Text(
+                        _isCapturingLocation ? 'Buscando GPS...' : 'Posição atual',
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      onPressed: _openLocationPicker,
+                      icon: const Icon(Icons.search_rounded, size: 18),
+                      label: const Text('Pesquisar local'),
+                    ),
+                  ),
+                ],
+              ),
+              if (showError) ...[
+                const SizedBox(height: 8),
+                Text(
+                  'Informe a localização para salvar esta despesa paga com cartão.',
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: theme.colorScheme.error,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ],
+            ],
           ],
         ),
       ),
