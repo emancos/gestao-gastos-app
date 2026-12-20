@@ -31,6 +31,25 @@ Color colorForExpenseCategory(ExpenseCategory category, Brightness brightness) {
   };
 }
 
+/// Cor de um item do gráfico por categoria (suporta categorias personalizadas).
+Color colorForCategoryTotal(CategoryTotal item, Brightness brightness) {
+  if (item.isCustom) {
+    return colorForCustomCategory(
+      colorKey: item.customCategoryColorKey,
+      fallbackSeed: item.customCategoryId!,
+      brightness: brightness,
+    );
+  }
+  return colorForExpenseCategory(item.category, brightness);
+}
+
+IconData iconForCategoryTotal(CategoryTotal item) {
+  if (item.isCustom) {
+    return iconForCustomCategory(item.customCategoryIconKey);
+  }
+  return item.category.icon;
+}
+
 /// Cores padronizadas para a composição do mês (Fixos, Individuais e Grupos).
 class DashboardCompositionColors {
   DashboardCompositionColors._();
@@ -192,7 +211,7 @@ class CategoryDonutChart extends StatelessWidget {
         .map(
           (item) => _DonutSlice(
             percentage: item.percentage,
-            color: colorForExpenseCategory(item.category, brightness),
+            color: colorForCategoryTotal(item, brightness),
           ),
         )
         .toList(growable: false);
@@ -243,7 +262,7 @@ class CategoryDonutChart extends StatelessWidget {
         ),
         const SizedBox(height: 16),
         ...categories.map((item) {
-          final color = colorForExpenseCategory(item.category, brightness);
+          final color = colorForCategoryTotal(item, brightness);
           final pctLabel = '${(item.percentage * 100).toStringAsFixed(1)}%';
 
           return Padding(
@@ -257,7 +276,7 @@ class CategoryDonutChart extends StatelessWidget {
                     color: color.withValues(alpha: 0.16),
                     borderRadius: BorderRadius.circular(8),
                   ),
-                  child: Icon(item.category.icon, size: 16, color: color),
+                  child: Icon(iconForCategoryTotal(item), size: 16, color: color),
                 ),
                 const SizedBox(width: 10),
                 Expanded(
@@ -267,12 +286,16 @@ class CategoryDonutChart extends StatelessWidget {
                       Row(
                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
-                          Text(
-                            item.category.label,
-                            style: theme.textTheme.bodyMedium?.copyWith(
-                              fontWeight: FontWeight.w600,
+                          Expanded(
+                            child: Text(
+                              item.label,
+                              overflow: TextOverflow.ellipsis,
+                              style: theme.textTheme.bodyMedium?.copyWith(
+                                fontWeight: FontWeight.w600,
+                              ),
                             ),
                           ),
+                          const SizedBox(width: 8),
                           Text(
                             '${CurrencyUtils.formatCents(item.amountInCents)} ($pctLabel)',
                             style: theme.textTheme.bodySmall?.copyWith(

@@ -68,11 +68,27 @@ class CategoryTotal {
     required this.category,
     required this.amountInCents,
     required this.percentage,
+    this.customCategoryId,
+    this.customCategoryName,
+    this.customCategoryIconKey,
+    this.customCategoryColorKey,
   });
 
   final ExpenseCategory category;
+  final String? customCategoryId;
+  final String? customCategoryName;
+  final String? customCategoryIconKey;
+  final String? customCategoryColorKey;
   final int amountInCents;
   final double percentage; // 0.0 a 1.0
+
+  bool get isCustom =>
+      customCategoryId != null && customCategoryId!.isNotEmpty;
+
+  String get label =>
+      (customCategoryName != null && customCategoryName!.trim().isNotEmpty)
+      ? customCategoryName!.trim()
+      : category.label;
 }
 
 class MonthlyForecastPoint {
@@ -311,9 +327,31 @@ class DashboardCalculator {
     var installmentsDueInMonthCents = 0;
 
     final installmentItemsInMonth = <MonthlyInstallmentSummaryItem>[];
-    final categoryAccumulator = <ExpenseCategory, int>{};
+    final categoryAccumulator = <String, _CategoryAccumulator>{};
     final myCardAccumulators = <String, _CardAccumulator>{};
     final memberCardAccumulators = <String, _CardAccumulator>{};
+
+    void accumulateCategory({
+      required String key,
+      required ExpenseCategory category,
+      String? customCategoryId,
+      String? customCategoryName,
+      String? customCategoryIconKey,
+      String? customCategoryColorKey,
+      required int amountInCents,
+    }) {
+      final bucket = categoryAccumulator.putIfAbsent(
+        key,
+        () => _CategoryAccumulator(
+          category: category,
+          customCategoryId: customCategoryId,
+          customCategoryName: customCategoryName,
+          customCategoryIconKey: customCategoryIconKey,
+          customCategoryColorKey: customCategoryColorKey,
+        ),
+      );
+      bucket.amountInCents += amountInCents;
+    }
 
     // ── 1. Despesas Individuais do Mês ──
     for (final expense in personalExpenses) {
@@ -321,9 +359,15 @@ class DashboardCalculator {
 
       personalTotalInCents += expense.totalAmountInCents;
       personalExpensesCount++;
-      categoryAccumulator[expense.category] =
-          (categoryAccumulator[expense.category] ?? 0) +
-          expense.totalAmountInCents;
+      accumulateCategory(
+        key: expense.categoryKey,
+        category: expense.category,
+        customCategoryId: expense.customCategoryId,
+        customCategoryName: expense.customCategoryName,
+        customCategoryIconKey: expense.customCategoryIconKey,
+        customCategoryColorKey: expense.customCategoryColorKey,
+        amountInCents: expense.totalAmountInCents,
+      );
 
       if (expense.isInstallment) {
         installmentsDueInMonthCents += expense.totalAmountInCents;
@@ -376,8 +420,15 @@ class DashboardCalculator {
 
       fixedTotalInCents += fixed.amountInCents;
       activeFixedCount++;
-      categoryAccumulator[fixed.category] =
-          (categoryAccumulator[fixed.category] ?? 0) + fixed.amountInCents;
+      accumulateCategory(
+        key: fixed.categoryKey,
+        category: fixed.category,
+        customCategoryId: fixed.customCategoryId,
+        customCategoryName: fixed.customCategoryName,
+        customCategoryIconKey: fixed.customCategoryIconKey,
+        customCategoryColorKey: fixed.customCategoryColorKey,
+        amountInCents: fixed.amountInCents,
+      );
 
       final resolvedType = _resolveMethodType(
         rawType: fixed.paymentMethodType,
@@ -428,8 +479,15 @@ class DashboardCalculator {
         groupExpensesCount++;
 
         if (myShare > 0) {
-          categoryAccumulator[expense.category] =
-              (categoryAccumulator[expense.category] ?? 0) + myShare;
+          accumulateCategory(
+            key: expense.categoryKey,
+            category: expense.category,
+            customCategoryId: expense.customCategoryId,
+            customCategoryName: expense.customCategoryName,
+            customCategoryIconKey: expense.customCategoryIconKey,
+            customCategoryColorKey: expense.customCategoryColorKey,
+            amountInCents: myShare,
+          );
 
           if (expense.isInstallment) {
             installmentsDueInMonthCents += myShare;
@@ -577,18 +635,22 @@ class DashboardCalculator {
     // ── 4. Categorias ordenadas do maior para o menor ──
     final totalForCategories = categoryAccumulator.values.fold<int>(
       0,
-      (sum, value) => sum + value,
+      (sum, bucket) => sum + bucket.amountInCents,
     );
 
     final categoryTotals =
-        categoryAccumulator.entries
-            .where((e) => e.value > 0)
+        categoryAccumulator.values
+            .where((bucket) => bucket.amountInCents > 0)
             .map(
-              (e) => CategoryTotal(
-                category: e.key,
-                amountInCents: e.value,
+              (bucket) => CategoryTotal(
+                category: bucket.category,
+                customCategoryId: bucket.customCategoryId,
+                customCategoryName: bucket.customCategoryName,
+                customCategoryIconKey: bucket.customCategoryIconKey,
+                customCategoryColorKey: bucket.customCategoryColorKey,
+                amountInCents: bucket.amountInCents,
                 percentage: totalForCategories > 0
-                    ? e.value / totalForCategories
+                    ? bucket.amountInCents / totalForCategories
                     : 0.0,
               ),
             )
@@ -714,6 +776,23 @@ class DashboardCalculator {
       monthlySavingsGoalInCents: monthlySavingsGoalInCents,
     );
   }
+}
+
+class _CategoryAccumulator {
+  _CategoryAccumulator({
+    required this.category,
+    this.customCategoryId,
+    this.customCategoryName,
+    this.customCategoryIconKey,
+    this.customCategoryColorKey,
+  });
+
+  final ExpenseCategory category;
+  final String? customCategoryId;
+  final String? customCategoryName;
+  final String? customCategoryIconKey;
+  final String? customCategoryColorKey;
+  int amountInCents = 0;
 }
 
 class _CardAccumulator {

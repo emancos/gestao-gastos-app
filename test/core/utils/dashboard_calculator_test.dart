@@ -260,5 +260,56 @@ void main() {
         expect(summary.monthlyForecast[2].installmentsInCents, 0);
       },
     );
+
+    test('agrupa categorias personalizadas separadamente de Outros', () {
+      final personalExpenses = [
+        Expense(
+          id: 'c1',
+          ownerId: me,
+          title: 'Ração',
+          category: ExpenseCategory.other,
+          customCategoryId: 'custom_pets',
+          customCategoryName: 'Pets',
+          customCategoryIconKey: 'pets',
+          customCategoryColorKey: 'teal',
+          totalAmountInCents: 15000,
+          date: DateTime(2026, 12, 10),
+          paidByUserId: me,
+          splitType: SplitType.equal,
+          splits: const {me: 15000},
+        ),
+        Expense(
+          id: 'c2',
+          ownerId: me,
+          title: 'Imprevisto',
+          category: ExpenseCategory.other,
+          totalAmountInCents: 5000,
+          date: DateTime(2026, 12, 12),
+          paidByUserId: me,
+          splitType: SplitType.equal,
+          splits: const {me: 5000},
+        ),
+      ];
+
+      final summary = DashboardCalculator.calculate(
+        currentUserId: me,
+        year: 2026,
+        month: 12,
+        monthlySalaryInCents: 200000,
+        personalExpenses: personalExpenses,
+        fixedExpenses: const [],
+        personalPaymentMethods: const [],
+        groups: const [],
+      );
+
+      expect(summary.categoryTotals.length, 2);
+      expect(summary.categoryTotals[0].isCustom, isTrue);
+      expect(summary.categoryTotals[0].customCategoryId, 'custom_pets');
+      expect(summary.categoryTotals[0].label, 'Pets');
+      expect(summary.categoryTotals[0].amountInCents, 15000);
+      expect(summary.categoryTotals[1].isCustom, isFalse);
+      expect(summary.categoryTotals[1].category, ExpenseCategory.other);
+      expect(summary.categoryTotals[1].amountInCents, 5000);
+    });
   });
 }

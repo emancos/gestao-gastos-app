@@ -173,7 +173,7 @@ class AccountRepository {
           [
             CsvExport.date(e.date),
             e.title,
-            e.category.label,
+            e.categoryLabel,
             CsvExport.money(e.totalAmountInCents),
             e.paymentMethodName ?? '',
             (e.installmentNumber != null && e.installmentTotal != null)
@@ -197,7 +197,7 @@ class AccountRepository {
         for (final f in fixed)
           [
             f.title,
-            f.category.label,
+            f.categoryLabel,
             CsvExport.money(f.amountInCents),
             '${f.dueDay}',
             f.isActive ? 'Sim' : 'Não',
