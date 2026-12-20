@@ -5,6 +5,7 @@ import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../../core/location/location_providers.dart';
 import '../../../core/storage/receipt_providers.dart';
 import '../../../core/utils/currency_utils.dart';
 import '../../auth/presentation/auth_providers.dart';
@@ -241,7 +242,47 @@ class PersonalExpensesTab extends ConsumerWidget {
                             ),
                         ],
                       ),
-                      subtitle: Text(subtitleParts.join(' • ')),
+                      subtitle: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(subtitleParts.join(' • ')),
+                          if (expense.hasLocation)
+                            Padding(
+                              padding: const EdgeInsets.only(top: 4),
+                              child: InkWell(
+                                borderRadius: BorderRadius.circular(6),
+                                onTap: () => ref
+                                    .read(locationServiceProvider)
+                                    .openInMaps(expense.location!),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Icon(
+                                      expense.location!.isAddressPending
+                                          ? Icons.gps_fixed_rounded
+                                          : Icons.location_on_outlined,
+                                      size: 14,
+                                      color: theme.colorScheme.primary,
+                                    ),
+                                    const SizedBox(width: 4),
+                                    Flexible(
+                                      child: Text(
+                                        expense.location!.displayTitle,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: theme.textTheme.labelSmall
+                                            ?.copyWith(
+                                              color: theme.colorScheme.primary,
+                                              fontWeight: FontWeight.w600,
+                                            ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
                       trailing: Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [

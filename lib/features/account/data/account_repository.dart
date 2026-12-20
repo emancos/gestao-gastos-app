@@ -166,6 +166,7 @@ class AccountRepository {
         'Valor (R\$)',
         'Forma de pagamento',
         'Parcela',
+        'Local',
         'Observações',
       ],
       rows: [
@@ -179,6 +180,7 @@ class AccountRepository {
             (e.installmentNumber != null && e.installmentTotal != null)
                 ? '${e.installmentNumber}/${e.installmentTotal}'
                 : '',
+            e.location?.displayLabel ?? '',
             e.notes ?? '',
           ],
       ],
