@@ -1,4 +1,5 @@
 import '../../../core/utils/split_calculator.dart';
+import '../../expenses/domain/custom_expense_category.dart';
 import '../../expenses/domain/expense.dart';
 
 /// Preferências do usuário que acompanham a conta em qualquer aparelho.
@@ -17,6 +18,8 @@ class AppSettings {
     this.forecastIncludeInstallments = true,
     this.defaultPaymentMethodId,
     this.defaultCategory,
+    this.defaultCustomCategoryId,
+    this.customCategories = const [],
     this.defaultSplitType = SplitType.equal,
     this.notifyFixedDue = false,
     this.fixedDueLeadDays = 2,
@@ -46,7 +49,17 @@ class AppSettings {
   /// Padrões do formulário de nova despesa.
   final String? defaultPaymentMethodId;
   final ExpenseCategory? defaultCategory;
+  final String? defaultCustomCategoryId;
+
+  /// Categorias personalizadas cadastradas pelo usuário.
+  final List<CustomExpenseCategory> customCategories;
   final SplitType defaultSplitType;
+
+  /// Chave da categoria padrão efetiva (personalizada ou padrão do app).
+  String? get defaultCategoryKey =>
+      (defaultCustomCategoryId != null && defaultCustomCategoryId!.isNotEmpty)
+      ? defaultCustomCategoryId
+      : defaultCategory?.name;
 
   /// Lembretes (consumidos pelo serviço de notificações em passo futuro).
   final bool notifyFixedDue;
@@ -73,6 +86,9 @@ class AppSettings {
     bool clearDefaultPaymentMethod = false,
     ExpenseCategory? defaultCategory,
     bool clearDefaultCategory = false,
+    String? defaultCustomCategoryId,
+    bool clearDefaultCustomCategory = false,
+    List<CustomExpenseCategory>? customCategories,
     SplitType? defaultSplitType,
     bool? notifyFixedDue,
     int? fixedDueLeadDays,
@@ -97,9 +113,16 @@ class AppSettings {
       defaultPaymentMethodId: clearDefaultPaymentMethod
           ? null
           : (defaultPaymentMethodId ?? this.defaultPaymentMethodId),
-      defaultCategory: clearDefaultCategory
+      defaultCategory: (clearDefaultCategory || defaultCustomCategoryId != null)
           ? null
           : (defaultCategory ?? this.defaultCategory),
+      defaultCustomCategoryId:
+          (clearDefaultCategory ||
+              clearDefaultCustomCategory ||
+              defaultCategory != null)
+          ? null
+          : (defaultCustomCategoryId ?? this.defaultCustomCategoryId),
+      customCategories: customCategories ?? this.customCategories,
       defaultSplitType: defaultSplitType ?? this.defaultSplitType,
       notifyFixedDue: notifyFixedDue ?? this.notifyFixedDue,
       fixedDueLeadDays: fixedDueLeadDays ?? this.fixedDueLeadDays,
@@ -123,6 +146,22 @@ class AppSettings {
     final savings = intOf('monthlySavingsGoalInCents');
     final cardLimit = intOf('cardLimitAlertPercent');
     final rawCategory = data['defaultCategory'] as String?;
+    final rawCustomCategoryId = (data['defaultCustomCategoryId'] as String?)
+        ?.trim();
+    final rawCustomList = data['customCategories'];
+    final parsedCustomCategories = <CustomExpenseCategory>[];
+    if (rawCustomList is List) {
+      for (final item in rawCustomList) {
+        if (item is Map) {
+          final parsed = CustomExpenseCategory.fromMap(
+            Map<String, dynamic>.from(item),
+          );
+          if (parsed.id.isNotEmpty && parsed.name.isNotEmpty) {
+            parsedCustomCategories.add(parsed);
+          }
+        }
+      }
+    }
 
     return AppSettings(
       financialMonthStartDay: (intOf('financialMonthStartDay') ?? 1).clamp(
@@ -146,6 +185,11 @@ class AppSettings {
       defaultCategory: rawCategory == null
           ? null
           : ExpenseCategory.fromString(rawCategory),
+      defaultCustomCategoryId:
+          (rawCustomCategoryId != null && rawCustomCategoryId.isNotEmpty)
+          ? rawCustomCategoryId
+          : null,
+      customCategories: List.unmodifiable(parsedCustomCategories),
       defaultSplitType: SplitType.fromString(
         data['defaultSplitType'] as String?,
       ),
@@ -176,6 +220,8 @@ class AppSettings {
       'forecastIncludeInstallments': forecastIncludeInstallments,
       'defaultPaymentMethodId': defaultPaymentMethodId,
       'defaultCategory': defaultCategory?.name,
+      'defaultCustomCategoryId': defaultCustomCategoryId,
+      'customCategories': customCategories.map((c) => c.toMap()).toList(),
       'defaultSplitType': defaultSplitType.name,
       'notifyFixedDue': notifyFixedDue,
       'fixedDueLeadDays': fixedDueLeadDays.clamp(0, 7),

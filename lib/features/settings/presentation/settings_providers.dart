@@ -1,6 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../auth/presentation/auth_providers.dart';
+import '../../expenses/domain/custom_expense_category.dart';
 import '../data/settings_repository.dart';
 import '../domain/app_settings.dart';
 
@@ -22,6 +23,16 @@ final appSettingsProvider = Provider<AppSettings>((ref) {
   return ref.watch(appSettingsStreamProvider).value ?? const AppSettings();
 });
 
+/// Lista completa de categorias de despesa (padrão + personalizadas do usuário).
+final expenseCategoryOptionsProvider = Provider<List<ExpenseCategoryOption>>((
+  ref,
+) {
+  final custom = ref.watch(
+    appSettingsProvider.select((s) => s.customCategories),
+  );
+  return ExpenseCategoryOption.buildAll(custom);
+});
+
 /// Controlador para alterar as configurações.
 ///
 /// Uso: `ref.read(appSettingsControllerProvider.notifier)
@@ -38,6 +49,38 @@ class AppSettingsController extends Notifier<void> {
     ref
         .read(settingsRepositoryProvider)
         .saveSettings(userId: user.uid, settings: change(current));
+  }
+
+  void addCustomCategory(CustomExpenseCategory category) {
+    update(
+      (s) => s.copyWith(
+        customCategories: [...s.customCategories, category],
+      ),
+    );
+  }
+
+  void updateCustomCategory(CustomExpenseCategory category) {
+    update(
+      (s) => s.copyWith(
+        customCategories: [
+          for (final item in s.customCategories)
+            if (item.id == category.id) category else item,
+        ],
+      ),
+    );
+  }
+
+  void removeCustomCategory(String categoryId) {
+    update((s) {
+      final updatedList = s.customCategories
+          .where((c) => c.id != categoryId)
+          .toList();
+      final shouldClearDefault = s.defaultCustomCategoryId == categoryId;
+      return s.copyWith(
+        customCategories: updatedList,
+        clearDefaultCustomCategory: shouldClearDefault,
+      );
+    });
   }
 }
 

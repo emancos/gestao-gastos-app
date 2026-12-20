@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:gestao_contas_app/core/utils/split_calculator.dart';
+import 'package:gestao_contas_app/features/expenses/domain/custom_expense_category.dart';
 import 'package:gestao_contas_app/features/expenses/domain/expense.dart';
 import 'package:gestao_contas_app/features/settings/domain/app_settings.dart';
 
@@ -67,6 +68,40 @@ void main() {
       expect(settings.defaultCategory, isNull);
       expect(settings.defaultPaymentMethodId, isNull);
       expect(settings.monthlySavingsGoalInCents, isNull);
+    });
+
+    test('persiste categorias personalizadas e categoria padrão personalizada', () {
+      const pets = CustomExpenseCategory(
+        id: 'custom_pets',
+        name: 'Pets',
+        iconKey: 'pets',
+        colorKey: 'teal',
+      );
+      const edu = CustomExpenseCategory(
+        id: 'custom_edu',
+        name: 'Educação',
+        iconKey: 'school',
+        colorKey: 'indigo',
+      );
+
+      final original = const AppSettings().copyWith(
+        customCategories: const [pets, edu],
+        defaultCustomCategoryId: pets.id,
+      );
+
+      final restored = AppSettings.fromMap(original.toMap());
+
+      expect(restored.customCategories, [pets, edu]);
+      expect(restored.defaultCategory, isNull);
+      expect(restored.defaultCustomCategoryId, 'custom_pets');
+      expect(restored.defaultCategoryKey, 'custom_pets');
+
+      final switchedToBuiltIn = restored.copyWith(
+        defaultCategory: ExpenseCategory.food,
+      );
+      expect(switchedToBuiltIn.defaultCategory, ExpenseCategory.food);
+      expect(switchedToBuiltIn.defaultCustomCategoryId, isNull);
+      expect(switchedToBuiltIn.defaultCategoryKey, 'food');
     });
   });
 }
