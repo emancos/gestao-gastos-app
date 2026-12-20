@@ -1,4 +1,5 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../core/storage/receipt_providers.dart';
@@ -506,6 +507,8 @@ class _ExpenseDefaultsSection extends ConsumerWidget {
     final controller = ref.read(appSettingsControllerProvider.notifier);
     final theme = Theme.of(context);
     final methods = ref.watch(paymentMethodsProvider).value ?? const [];
+    final categoryOptions = ref.watch(expenseCategoryOptionsProvider);
+    final customCount = settings.customCategories.length;
 
     // Se a forma padrão foi removida, mostra "Nenhuma" sem apagar a preferência.
     final validMethodId =
@@ -513,12 +516,29 @@ class _ExpenseDefaultsSection extends ConsumerWidget {
         ? settings.defaultPaymentMethodId
         : null;
 
+    final validCategoryKey =
+        categoryOptions.any((c) => c.key == settings.defaultCategoryKey)
+        ? settings.defaultCategoryKey
+        : null;
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         const SettingsSectionHeader('Padrões de despesa'),
+        ListTile(
+          leading: const Icon(Icons.category_outlined),
+          title: const Text('Categorias de despesas'),
+          subtitle: Text(
+            customCount == 0
+                ? '${ExpenseCategory.values.length} padrão · toque para criar novas'
+                : '${ExpenseCategory.values.length} padrão · $customCount '
+                      '${customCount == 1 ? 'personalizada' : 'personalizadas'}',
+          ),
+          trailing: const Icon(Icons.chevron_right_rounded),
+          onTap: () => context.push('/expense-categories'),
+        ),
         Padding(
-          padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+          padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
           child: Text(
             'Preenchem o formulário de nova despesa. Você ainda pode mudar '
             'em cada lançamento.',
@@ -560,36 +580,52 @@ class _ExpenseDefaultsSection extends ConsumerWidget {
         ),
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
-          child: DropdownButtonFormField<ExpenseCategory?>(
-            key: ValueKey('default_cat_${settings.defaultCategory}'),
-            initialValue: settings.defaultCategory,
+          child: DropdownButtonFormField<String?>(
+            key: ValueKey(
+              'default_cat_${categoryOptions.length}_$validCategoryKey',
+            ),
+            initialValue: validCategoryKey,
             isExpanded: true,
             decoration: const InputDecoration(
               labelText: 'Categoria padrão',
               prefixIcon: Icon(Icons.category_outlined),
             ),
             items: [
-              DropdownMenuItem<ExpenseCategory?>(
+              DropdownMenuItem<String?>(
                 value: null,
                 child: Text('Padrão do app (${ExpenseCategory.food.label})'),
               ),
-              for (final category in ExpenseCategory.values)
-                DropdownMenuItem<ExpenseCategory?>(
-                  value: category,
+              for (final option in categoryOptions)
+                DropdownMenuItem<String?>(
+                  value: option.key,
                   child: Row(
                     children: [
-                      Icon(category.icon, size: 20),
+                      Icon(option.icon, size: 20),
                       const SizedBox(width: 12),
-                      Text(category.label),
+                      Expanded(
+                        child: Text(
+                          option.label,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
                     ],
                   ),
                 ),
             ],
-            onChanged: (value) => controller.update(
-              (s) => value == null
-                  ? s.copyWith(clearDefaultCategory: true)
-                  : s.copyWith(defaultCategory: value),
-            ),
+            onChanged: (value) {
+              if (value == null) {
+                controller.update((s) => s.copyWith(clearDefaultCategory: true));
+                return;
+              }
+              final selected = categoryOptions.firstWhere(
+                (o) => o.key == value,
+              );
+              controller.update(
+                (s) => selected.isCustom
+                    ? s.copyWith(defaultCustomCategoryId: selected.customId)
+                    : s.copyWith(defaultCategory: selected.builtInCategory),
+              );
+            },
           ),
         ),
         Padding(

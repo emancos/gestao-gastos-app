@@ -13,6 +13,7 @@ import '../../features/expenses/presentation/expense_form_screen.dart';
 import '../../features/expenses/presentation/receipt_viewer_screen.dart';
 import '../../features/finance/presentation/extra_incomes_screen.dart';
 import '../../features/finance/presentation/fixed_expenses_screen.dart';
+import '../../features/settings/presentation/expense_categories_screen.dart';
 import '../../features/settings/presentation/settings_screen.dart';
 import '../../features/groups/presentation/group_detail_screen.dart';
 import '../../features/payment_methods/presentation/group_payment_methods_screen.dart';
@@ -57,6 +58,10 @@ final appRouterProvider = Provider<GoRouter>((ref) {
       GoRoute(
         path: '/settings',
         builder: (context, state) => const SettingsScreen(),
+      ),
+      GoRoute(
+        path: '/expense-categories',
+        builder: (context, state) => const ExpenseCategoriesScreen(),
       ),
       GoRoute(
         path: '/extra-incomes',
