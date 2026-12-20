@@ -68,5 +68,7 @@
 	</array>
 	<key>NSFaceIDUsageDescription</key>
 	<string>Usamos o Face ID para proteger suas finanças.</string>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>Usamos sua localização para registrar onde suas despesas foram realizadas.</string>
 </dict>
 </plist>
