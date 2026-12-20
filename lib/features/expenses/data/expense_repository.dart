@@ -4,6 +4,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:uuid/uuid.dart';
 
 import '../domain/expense.dart';
+import '../domain/expense_location.dart';
 
 class ExpenseRepository {
   ExpenseRepository({FirebaseFirestore? firestore})
@@ -95,6 +96,24 @@ class ExpenseRepository {
     unawaited(
       collection.doc(expenseId).set({
         'receiptStatus': status,
+        'updatedAt': FieldValue.serverTimestamp(),
+      }, SetOptions(merge: true)),
+    );
+  }
+
+  void updateExpenseLocation({
+    required String ownerId,
+    required String expenseId,
+    required ExpenseLocation location,
+    String? groupId,
+  }) {
+    final collection = groupId != null
+        ? _groupCollection(groupId)
+        : _personalCollection(ownerId);
+
+    unawaited(
+      collection.doc(expenseId).set({
+        'location': location.toMap(),
         'updatedAt': FieldValue.serverTimestamp(),
       }, SetOptions(merge: true)),
     );

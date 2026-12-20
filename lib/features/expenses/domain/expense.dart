@@ -1,6 +1,7 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 
 import '../../../core/utils/split_calculator.dart';
+import 'expense_location.dart';
 
 enum ExpenseCategory {
   food,
@@ -47,6 +48,7 @@ class Expense {
     required this.splitType,
     required this.splits,
     this.groupId,
+    this.location,
     this.paymentMethodId,
     this.paymentMethodName,
     this.paymentMethodType,
@@ -94,6 +96,7 @@ class Expense {
   final SplitType splitType;
   final Map<String, int> splits;
   final String? notes;
+  final ExpenseLocation? location;
 
   // Metadados da nota fiscal (OCI Object Storage via Micro-Gateway)
   final String? receiptStorageKey;
@@ -127,6 +130,8 @@ class Expense {
       receiptStatus != 'none' &&
       ((receiptStorageKey != null && receiptStorageKey!.isNotEmpty) ||
           (receiptLocalPath != null && receiptLocalPath!.isNotEmpty));
+
+  bool get hasLocation => location != null;
 
   bool get isReceiptPdf => receiptMimeType == 'application/pdf';
   bool get isReceiptPending => receiptStatus == 'pending_upload';
@@ -175,6 +180,11 @@ class Expense {
       splitType: SplitType.fromString(data['splitType'] as String?),
       splits: parsedSplits,
       notes: data['notes'] as String?,
+      location: data['location'] is Map
+          ? ExpenseLocation.fromMap(
+              Map<String, dynamic>.from(data['location'] as Map),
+            )
+          : null,
       receiptStorageKey:
           (data['receiptStorageKey'] as String?) ??
           (data['receiptUrl'] as String?),
@@ -211,6 +221,7 @@ class Expense {
       'splitType': splitType.name,
       'splits': splits,
       'notes': notes?.trim().isNotEmpty == true ? notes!.trim() : null,
+      'location': location?.toMap(),
       'receiptStorageKey': receiptStorageKey,
       'receiptFileName': receiptFileName,
       'receiptMimeType': receiptMimeType,
