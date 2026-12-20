@@ -9,6 +9,10 @@ class FixedExpense {
     required this.amountInCents,
     required this.dueDay,
     required this.category,
+    this.customCategoryId,
+    this.customCategoryName,
+    this.customCategoryIconKey,
+    this.customCategoryColorKey,
     this.isActive = true,
     this.startDate,
     this.paymentMethodId,
@@ -23,7 +27,22 @@ class FixedExpense {
   final int amountInCents;
   final int dueDay; // 1 a 31
   final ExpenseCategory category;
+  final String? customCategoryId;
+  final String? customCategoryName;
+  final String? customCategoryIconKey;
+  final String? customCategoryColorKey;
   final bool isActive;
+
+  bool get hasCustomCategory =>
+      customCategoryId != null && customCategoryId!.isNotEmpty;
+
+  String get categoryKey =>
+      hasCustomCategory ? customCategoryId! : category.name;
+
+  String get categoryLabel =>
+      (customCategoryName != null && customCategoryName!.trim().isNotEmpty)
+      ? customCategoryName!.trim()
+      : category.label;
 
   /// Mês inicial em que este gasto fixo passa a ser contabilizado.
   /// Se nulo, aplica-se a qualquer mês enquanto estiver ativo.
@@ -53,6 +72,11 @@ class FixedExpense {
     int? amountInCents,
     int? dueDay,
     ExpenseCategory? category,
+    String? customCategoryId,
+    String? customCategoryName,
+    String? customCategoryIconKey,
+    String? customCategoryColorKey,
+    bool clearCustomCategory = false,
     bool? isActive,
     DateTime? startDate,
     String? paymentMethodId,
@@ -67,6 +91,18 @@ class FixedExpense {
       amountInCents: amountInCents ?? this.amountInCents,
       dueDay: dueDay ?? this.dueDay,
       category: category ?? this.category,
+      customCategoryId: clearCustomCategory
+          ? null
+          : (customCategoryId ?? this.customCategoryId),
+      customCategoryName: clearCustomCategory
+          ? null
+          : (customCategoryName ?? this.customCategoryName),
+      customCategoryIconKey: clearCustomCategory
+          ? null
+          : (customCategoryIconKey ?? this.customCategoryIconKey),
+      customCategoryColorKey: clearCustomCategory
+          ? null
+          : (customCategoryColorKey ?? this.customCategoryColorKey),
       isActive: isActive ?? this.isActive,
       startDate: startDate ?? this.startDate,
       paymentMethodId: paymentMethodId ?? this.paymentMethodId,
@@ -90,6 +126,10 @@ class FixedExpense {
       amountInCents: (data['amountInCents'] as num?)?.toInt() ?? 0,
       dueDay: ((data['dueDay'] as num?)?.toInt() ?? 1).clamp(1, 31),
       category: ExpenseCategory.fromString(data['category'] as String?),
+      customCategoryId: data['customCategoryId'] as String?,
+      customCategoryName: data['customCategoryName'] as String?,
+      customCategoryIconKey: data['customCategoryIconKey'] as String?,
+      customCategoryColorKey: data['customCategoryColorKey'] as String?,
       isActive: (data['isActive'] as bool?) ?? true,
       startDate: rawStartDate is Timestamp ? rawStartDate.toDate() : null,
       paymentMethodId: data['paymentMethodId'] as String?,
@@ -110,6 +150,10 @@ class FixedExpense {
       'amountInCents': amountInCents,
       'dueDay': dueDay.clamp(1, 31),
       'category': category.name,
+      'customCategoryId': customCategoryId,
+      'customCategoryName': customCategoryName,
+      'customCategoryIconKey': customCategoryIconKey,
+      'customCategoryColorKey': customCategoryColorKey,
       'isActive': isActive,
       'startDate': normalizedStart != null
           ? Timestamp.fromDate(normalizedStart)

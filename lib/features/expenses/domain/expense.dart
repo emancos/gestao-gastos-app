@@ -37,6 +37,10 @@ class Expense {
     required this.ownerId,
     required this.title,
     required this.category,
+    this.customCategoryId,
+    this.customCategoryName,
+    this.customCategoryIconKey,
+    this.customCategoryColorKey,
     required this.totalAmountInCents,
     required this.date,
     required this.paidByUserId,
@@ -66,6 +70,10 @@ class Expense {
   final String ownerId;
   final String title;
   final ExpenseCategory category;
+  final String? customCategoryId;
+  final String? customCategoryName;
+  final String? customCategoryIconKey;
+  final String? customCategoryColorKey;
   final int totalAmountInCents;
   final DateTime date;
   final String paidByUserId;
@@ -96,6 +104,16 @@ class Expense {
   final DateTime? createdAt;
 
   bool get isGroupExpense => groupId != null;
+
+  bool get hasCustomCategory =>
+      customCategoryId != null && customCategoryId!.isNotEmpty;
+
+  String get categoryKey => hasCustomCategory ? customCategoryId! : category.name;
+
+  String get categoryLabel =>
+      (customCategoryName != null && customCategoryName!.trim().isNotEmpty)
+      ? customCategoryName!.trim()
+      : category.label;
 
   bool get isInstallment =>
       installmentTotal != null &&
@@ -138,6 +156,10 @@ class Expense {
       ownerId: (data['ownerId'] as String?) ?? '',
       title: (data['title'] as String?) ?? 'Sem título',
       category: ExpenseCategory.fromString(data['category'] as String?),
+      customCategoryId: data['customCategoryId'] as String?,
+      customCategoryName: data['customCategoryName'] as String?,
+      customCategoryIconKey: data['customCategoryIconKey'] as String?,
+      customCategoryColorKey: data['customCategoryColorKey'] as String?,
       totalAmountInCents: (data['totalAmountInCents'] as num?)?.toInt() ?? 0,
       date: rawDate is Timestamp ? rawDate.toDate() : DateTime.now(),
       paidByUserId: (data['paidByUserId'] as String?) ?? '',
@@ -170,6 +192,10 @@ class Expense {
       'ownerId': ownerId,
       'title': title.trim(),
       'category': category.name,
+      'customCategoryId': customCategoryId,
+      'customCategoryName': customCategoryName,
+      'customCategoryIconKey': customCategoryIconKey,
+      'customCategoryColorKey': customCategoryColorKey,
       'totalAmountInCents': totalAmountInCents,
       'date': Timestamp.fromDate(date),
       'paidByUserId': paidByUserId,
