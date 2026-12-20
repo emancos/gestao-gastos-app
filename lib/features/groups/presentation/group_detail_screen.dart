@@ -1,0 +1,874 @@
+import 'dart:async';
+
+import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
+import 'package:intl/intl.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../../../core/storage/receipt_providers.dart';
+import '../../../core/theme/app_theme.dart';
+import '../../../core/utils/balance_calculator.dart';
+import '../../../core/utils/currency_utils.dart';
+import '../../auth/presentation/auth_providers.dart';
+import '../../expenses/domain/expense.dart';
+import '../../expenses/presentation/expense_category_ui.dart';
+import '../../expenses/presentation/expense_form_screen.dart';
+import '../../expenses/presentation/expense_providers.dart';
+import '../../payment_methods/domain/payment_method.dart';
+import '../../payment_methods/presentation/payment_method_providers.dart';
+import '../domain/group.dart';
+import '../domain/settlement.dart';
+import 'group_providers.dart';
+
+class GroupDetailScreen extends ConsumerWidget {
+  const GroupDetailScreen({super.key, required this.groupId});
+
+  final String groupId;
+
+  Future<void> _addMemberDialog(
+    BuildContext context,
+    WidgetRef ref,
+    Group group,
+  ) async {
+    final nameController = TextEditingController();
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Adicionar participante'),
+        content: TextField(
+          controller: nameController,
+          textCapitalization: TextCapitalization.words,
+          decoration: const InputDecoration(
+            labelText: 'Nome do participante',
+            hintText: 'Ex: Ana',
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Cancelar'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Adicionar'),
+          ),
+        ],
+      ),
+    );
+
+    if (confirmed == true && nameController.text.trim().isNotEmpty) {
+      ref
+          .read(groupRepositoryProvider)
+          .addGuestMember(groupId: group.id, name: nameController.text);
+    }
+    nameController.dispose();
+  }
+
+  Future<void> _openSettleDialog(
+    BuildContext context,
+    WidgetRef ref,
+    Group group,
+    DebtTransfer transfer,
+  ) async {
+    final user = ref.read(authStateProvider).value;
+    if (user == null) return;
+
+    final groupMethods =
+        ref.read(groupPaymentMethodsProvider(group.id)).value ??
+        const <PaymentMethod>[];
+
+    final settlement = await showDialog<Settlement>(
+      context: context,
+      builder: (_) => _RecordSettlementDialog(
+        group: group,
+        transfer: transfer,
+        currentUserId: user.uid,
+        paymentMethods: groupMethods,
+      ),
+    );
+
+    if (settlement != null) {
+      ref.read(settlementRepositoryProvider).recordSettlement(settlement);
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              'Quitação de ${CurrencyUtils.formatCents(settlement.amountInCents)} registrada!',
+            ),
+          ),
+        );
+      }
+    }
+  }
+
+  Future<void> _confirmDeleteSettlement(
+    BuildContext context,
+    WidgetRef ref,
+    Group group,
+    Settlement settlement,
+  ) async {
+    final fromName = group.memberName(settlement.fromMemberId);
+    final toName = group.memberName(settlement.toMemberId);
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Estornar quitação'),
+        content: Text(
+          'Deseja remover o pagamento de ${CurrencyUtils.formatCents(settlement.amountInCents)} '
+          '($fromName → $toName)? O saldo do grupo será recalculado.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Cancelar'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Estornar'),
+          ),
+        ],
+      ),
+    );
+
+    if (confirmed == true) {
+      ref
+          .read(settlementRepositoryProvider)
+          .deleteSettlement(groupId: group.id, settlementId: settlement.id);
+    }
+  }
+
+  Future<void> _confirmDeleteExpense(
+    BuildContext context,
+    WidgetRef ref,
+    Expense expense,
+    List<Expense> allGroupExpenses,
+  ) async {
+    final user = ref.read(authStateProvider).value;
+    if (user == null) return;
+
+    final syncService = ref.read(receiptSyncServiceProvider);
+    final expenseRepo = ref.read(expenseRepositoryProvider);
+
+    if (expense.isInstallment && expense.installmentGroupId != null) {
+      final siblingInstallments = allGroupExpenses
+          .where((e) => e.installmentGroupId == expense.installmentGroupId)
+          .toList();
+
+      final choice = await showDialog<String>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: const Text('Excluir compra parcelada'),
+          content: Text(
+            '"${expense.title}" (${expense.installmentLabel}) faz parte de uma compra em ${expense.installmentTotal}x.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: const Text('Cancelar'),
+            ),
+            TextButton(
+              onPressed: () => Navigator.pop(context, 'single'),
+              child: const Text('Só esta parcela'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(context, 'all'),
+              child: Text('Todas (${siblingInstallments.length})'),
+            ),
+          ],
+        ),
+      );
+
+      if (choice == 'all') {
+        for (final item in siblingInstallments) {
+          if (item.receiptStorageKey != null &&
+              item.receiptStorageKey!.isNotEmpty) {
+            unawaited(syncService.enqueueDelete(item.receiptStorageKey!));
+          }
+        }
+        expenseRepo.deleteExpensesBatch(
+          ownerId: user.uid,
+          groupId: groupId,
+          expenseIds: siblingInstallments.map((e) => e.id).toList(),
+        );
+      } else if (choice == 'single') {
+        if (expense.receiptStorageKey != null &&
+            expense.receiptStorageKey!.isNotEmpty) {
+          unawaited(syncService.enqueueDelete(expense.receiptStorageKey!));
+        }
+        expenseRepo.deleteExpense(
+          ownerId: user.uid,
+          groupId: groupId,
+          expenseId: expense.id,
+        );
+      }
+      return;
+    }
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Excluir despesa'),
+        content: Text('Deseja excluir "${expense.title}" do grupo?'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Cancelar'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Excluir'),
+          ),
+        ],
+      ),
+    );
+
+    if (confirmed == true) {
+      if (expense.receiptStorageKey != null &&
+          expense.receiptStorageKey!.isNotEmpty) {
+        unawaited(syncService.enqueueDelete(expense.receiptStorageKey!));
+      }
+      expenseRepo.deleteExpense(
+        ownerId: user.uid,
+        groupId: groupId,
+        expenseId: expense.id,
+      );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final groupAsync = ref.watch(groupByIdProvider(groupId));
+    final expensesAsync = ref.watch(groupExpensesProvider(groupId));
+    final settlementsAsync = ref.watch(groupSettlementsProvider(groupId));
+    final theme = Theme.of(context);
+    final financialColors = theme.extension<FinancialColors>();
+    final dateFormat = DateFormat('dd/MM/yyyy');
+
+    return groupAsync.when(
+      loading: () =>
+          const Scaffold(body: Center(child: CircularProgressIndicator())),
+      error: (error, _) => Scaffold(
+        appBar: AppBar(title: const Text('Grupo')),
+        body: Center(child: Text('Erro ao carregar grupo: $error')),
+      ),
+      data: (group) {
+        if (group == null) {
+          return Scaffold(
+            appBar: AppBar(title: const Text('Grupo')),
+            body: const Center(child: Text('Grupo não encontrado.')),
+          );
+        }
+
+        final expenses = expensesAsync.value ?? const <Expense>[];
+        final settlements = settlementsAsync.value ?? const <Settlement>[];
+
+        final totalGroupCents = expenses.fold<int>(
+          0,
+          (sum, e) => sum + e.totalAmountInCents,
+        );
+
+        final netBalances = BalanceCalculator.calculateNetBalances(
+          memberIds: group.members.keys.toList(),
+          entries: expenses
+              .map(
+                (e) => ExpenseBalanceEntry(
+                  paidByUserId: e.paidByUserId,
+                  totalAmountInCents: e.totalAmountInCents,
+                  splits: e.splits,
+                ),
+              )
+              .toList(),
+          settlements: settlements
+              .map(
+                (s) => SettlementBalanceEntry(
+                  fromMemberId: s.fromMemberId,
+                  toMemberId: s.toMemberId,
+                  amountInCents: s.amountInCents,
+                ),
+              )
+              .toList(),
+        );
+
+        final simplifiedTransfers = BalanceCalculator.simplifyDebts(
+          netBalances,
+        );
+
+        return Scaffold(
+          appBar: AppBar(
+            title: Text(group.name),
+            actions: [
+              IconButton(
+                tooltip: 'Formas de pagamento do grupo',
+                icon: const Icon(Icons.credit_card_rounded),
+                onPressed: () =>
+                    context.push('/groups/${group.id}/payment-methods'),
+              ),
+              IconButton(
+                tooltip: 'Adicionar participante',
+                icon: const Icon(Icons.person_add_outlined),
+                onPressed: () => _addMemberDialog(context, ref, group),
+              ),
+            ],
+          ),
+          floatingActionButton: FloatingActionButton.extended(
+            onPressed: () => context.push(
+              '/expense-form',
+              extra: ExpenseFormArgs(group: group),
+            ),
+            icon: const Icon(Icons.add),
+            label: const Text('Nova despesa'),
+          ),
+          body: ListView(
+            padding: const EdgeInsets.fromLTRB(16, 16, 16, 96),
+            children: [
+              Card(
+                child: Padding(
+                  padding: const EdgeInsets.all(16),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                'Total do grupo',
+                                style: theme.textTheme.labelMedium?.copyWith(
+                                  color: theme.colorScheme.onSurfaceVariant,
+                                ),
+                              ),
+                              Text(
+                                CurrencyUtils.formatCents(totalGroupCents),
+                                style: theme.textTheme.headlineSmall?.copyWith(
+                                  fontWeight: FontWeight.bold,
+                                ),
+                              ),
+                            ],
+                          ),
+                          ActionChip(
+                            avatar: const Icon(Icons.copy_rounded, size: 16),
+                            label: Text('Código: ${group.inviteCode}'),
+                            onPressed: () {
+                              Clipboard.setData(
+                                ClipboardData(text: group.inviteCode),
+                              );
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                const SnackBar(
+                                  content: Text('Código de convite copiado!'),
+                                ),
+                              );
+                            },
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 12),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 6,
+                        children: group.sortedMembers
+                            .map(
+                              (member) => Chip(
+                                visualDensity: VisualDensity.compact,
+                                avatar: Icon(
+                                  member.isGuest
+                                      ? Icons.person_outline
+                                      : Icons.verified_user_outlined,
+                                  size: 16,
+                                ),
+                                label: Text(member.name),
+                              ),
+                            )
+                            .toList(),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              const SizedBox(height: 16),
+
+              // Saldos e Acertos sugeridos com botão Quitar
+              Card(
+                child: Padding(
+                  padding: const EdgeInsets.all(16),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'Saldos do Grupo',
+                        style: theme.textTheme.titleMedium?.copyWith(
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                      const SizedBox(height: 10),
+                      ...group.sortedMembers.map((member) {
+                        final balance = netBalances[member.id] ?? 0;
+                        final color = balance > 0
+                            ? (financialColors?.positive ?? Colors.green)
+                            : balance < 0
+                            ? (financialColors?.negative ?? Colors.red)
+                            : (financialColors?.neutral ?? Colors.grey);
+
+                        final label = balance > 0
+                            ? 'Recebe ${CurrencyUtils.formatCents(balance)}'
+                            : balance < 0
+                            ? 'Deve ${CurrencyUtils.formatCents(balance.abs())}'
+                            : 'Quitado';
+
+                        return Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 4),
+                          child: Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: [
+                              Text(member.name),
+                              Text(
+                                label,
+                                style: TextStyle(
+                                  fontWeight: FontWeight.w600,
+                                  color: color,
+                                ),
+                              ),
+                            ],
+                          ),
+                        );
+                      }),
+                      if (simplifiedTransfers.isNotEmpty) ...[
+                        const Divider(height: 24),
+                        Text(
+                          'Acertos sugeridos',
+                          style: theme.textTheme.titleSmall?.copyWith(
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        ...simplifiedTransfers.map(
+                          (transfer) => Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 4),
+                            child: Row(
+                              children: [
+                                Icon(
+                                  Icons.arrow_forward_rounded,
+                                  size: 18,
+                                  color: theme.colorScheme.primary,
+                                ),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: Text(
+                                    '${group.memberName(transfer.fromMemberId)} paga '
+                                    '${CurrencyUtils.formatCents(transfer.amountInCents)} para '
+                                    '${group.memberName(transfer.toMemberId)}',
+                                  ),
+                                ),
+                                const SizedBox(width: 8),
+                                FilledButton.tonal(
+                                  onPressed: () => _openSettleDialog(
+                                    context,
+                                    ref,
+                                    group,
+                                    transfer,
+                                  ),
+                                  style: FilledButton.styleFrom(
+                                    visualDensity: VisualDensity.compact,
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 12,
+                                      vertical: 6,
+                                    ),
+                                  ),
+                                  child: const Text('Quitar'),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ] else if (expenses.isNotEmpty) ...[
+                        const Divider(height: 24),
+                        Row(
+                          children: [
+                            Icon(
+                              Icons.check_circle_outline_rounded,
+                              size: 18,
+                              color: financialColors?.positive ?? Colors.green,
+                            ),
+                            const SizedBox(width: 8),
+                            Text(
+                              'Todas as contas deste grupo estão quitadas!',
+                              style: theme.textTheme.bodySmall?.copyWith(
+                                fontWeight: FontWeight.w600,
+                                color:
+                                    financialColors?.positive ?? Colors.green,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+              ),
+
+              // Histórico de Quitações (aparece quando houver registros)
+              if (settlements.isNotEmpty) ...[
+                const SizedBox(height: 16),
+                Card(
+                  child: ExpansionTile(
+                    initiallyExpanded: false,
+                    leading: Icon(
+                      Icons.handshake_outlined,
+                      color: financialColors?.positive ?? Colors.green,
+                    ),
+                    title: Text(
+                      'Quitações registradas (${settlements.length})',
+                      style: theme.textTheme.titleSmall?.copyWith(
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                    children: settlements.map((settlement) {
+                      final fromName = group.memberName(
+                        settlement.fromMemberId,
+                      );
+                      final toName = group.memberName(settlement.toMemberId);
+                      final subtitleParts = <String>[
+                        dateFormat.format(settlement.date),
+                        if (settlement.paymentMethodName != null)
+                          settlement.paymentMethodName!,
+                        if (settlement.notes != null &&
+                            settlement.notes!.isNotEmpty)
+                          settlement.notes!,
+                      ];
+
+                      return ListTile(
+                        dense: true,
+                        title: Text('$fromName pagou para $toName'),
+                        subtitle: Text(subtitleParts.join(' • ')),
+                        trailing: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              CurrencyUtils.formatCents(
+                                settlement.amountInCents,
+                              ),
+                              style: theme.textTheme.titleSmall?.copyWith(
+                                fontWeight: FontWeight.bold,
+                                color:
+                                    financialColors?.positive ?? Colors.green,
+                              ),
+                            ),
+                            IconButton(
+                              tooltip: 'Estornar quitação',
+                              icon: const Icon(Icons.undo_rounded, size: 18),
+                              onPressed: () => _confirmDeleteSettlement(
+                                context,
+                                ref,
+                                group,
+                                settlement,
+                              ),
+                            ),
+                          ],
+                        ),
+                      );
+                    }).toList(),
+                  ),
+                ),
+              ],
+              const SizedBox(height: 20),
+
+              Text(
+                'Despesas (${expenses.length})',
+                style: theme.textTheme.titleMedium?.copyWith(
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+              const SizedBox(height: 10),
+              if (expenses.isEmpty)
+                Card(
+                  child: Padding(
+                    padding: const EdgeInsets.all(24),
+                    child: Text(
+                      'Nenhuma despesa lançada neste grupo ainda. Toque em "Nova despesa" para dividir o primeiro gasto.',
+                      textAlign: TextAlign.center,
+                      style: theme.textTheme.bodyMedium?.copyWith(
+                        color: theme.colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ),
+                )
+              else
+                ...expenses.map((expense) {
+                  final payerName = group.memberName(expense.paidByUserId);
+                  final subtitle = [
+                    'Pago por $payerName',
+                    if (expense.isInstallment)
+                      'Parcela ${expense.installmentLabel}',
+                    expense.splitType.label,
+                    dateFormat.format(expense.date),
+                    if (expense.paymentMethodName != null)
+                      expense.paymentMethodName!,
+                  ].join(' • ');
+
+                  return Padding(
+                    padding: const EdgeInsets.only(bottom: 10),
+                    child: Card(
+                      child: ListTile(
+                        leading: CircleAvatar(
+                          backgroundColor: theme.colorScheme.primaryContainer,
+                          foregroundColor: theme.colorScheme.onPrimaryContainer,
+                          child: Icon(expense.category.icon),
+                        ),
+                        title: Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                expense.title,
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.w600,
+                                ),
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                            if (expense.isInstallment)
+                              Container(
+                                margin: const EdgeInsets.only(left: 6),
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 6,
+                                  vertical: 2,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: theme.colorScheme.secondaryContainer,
+                                  borderRadius: BorderRadius.circular(8),
+                                ),
+                                child: Text(
+                                  expense.installmentLabel!,
+                                  style: theme.textTheme.labelSmall?.copyWith(
+                                    fontWeight: FontWeight.bold,
+                                    color:
+                                        theme.colorScheme.onSecondaryContainer,
+                                  ),
+                                ),
+                              ),
+                          ],
+                        ),
+                        subtitle: Text(subtitle),
+                        trailing: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            if (expense.hasReceipt)
+                              IconButton(
+                                tooltip: expense.isReceiptPending
+                                    ? 'Nota pendente de sincronização'
+                                    : 'Ver nota fiscal',
+                                icon: Icon(
+                                  expense.isReceiptPending
+                                      ? Icons.cloud_upload_outlined
+                                      : Icons.receipt_long_rounded,
+                                  size: 20,
+                                  color: theme.colorScheme.primary,
+                                ),
+                                onPressed: () => context.push(
+                                  '/receipt-viewer',
+                                  extra: expense,
+                                ),
+                              ),
+                            Text(
+                              CurrencyUtils.formatCents(
+                                expense.totalAmountInCents,
+                              ),
+                              style: theme.textTheme.titleSmall?.copyWith(
+                                fontWeight: FontWeight.bold,
+                              ),
+                            ),
+                            IconButton(
+                              tooltip: 'Excluir',
+                              icon: const Icon(Icons.delete_outline, size: 20),
+                              onPressed: () => _confirmDeleteExpense(
+                                context,
+                                ref,
+                                expense,
+                                expenses,
+                              ),
+                            ),
+                          ],
+                        ),
+                        onTap: () => context.push(
+                          '/expense-form',
+                          extra: ExpenseFormArgs(
+                            group: group,
+                            existing: expense,
+                          ),
+                        ),
+                      ),
+                    ),
+                  );
+                }),
+            ],
+          ),
+        );
+      },
+    );
+  }
+}
+
+class _RecordSettlementDialog extends StatefulWidget {
+  const _RecordSettlementDialog({
+    required this.group,
+    required this.transfer,
+    required this.currentUserId,
+    required this.paymentMethods,
+  });
+
+  final Group group;
+  final DebtTransfer transfer;
+  final String currentUserId;
+  final List<PaymentMethod> paymentMethods;
+
+  @override
+  State<_RecordSettlementDialog> createState() =>
+      _RecordSettlementDialogState();
+}
+
+class _RecordSettlementDialogState extends State<_RecordSettlementDialog> {
+  final _formKey = GlobalKey<FormState>();
+  late final TextEditingController _amountController;
+  final _notesController = TextEditingController();
+  String? _selectedPaymentMethodId;
+
+  @override
+  void initState() {
+    super.initState();
+    _amountController = TextEditingController(
+      text: CurrencyUtils.formatCentsForInput(widget.transfer.amountInCents),
+    );
+  }
+
+  @override
+  void dispose() {
+    _amountController.dispose();
+    _notesController.dispose();
+    super.dispose();
+  }
+
+  void _confirm() {
+    if (!_formKey.currentState!.validate()) return;
+
+    final amountCents = CurrencyUtils.parseToCents(_amountController.text);
+    if (amountCents == null || amountCents <= 0) return;
+
+    PaymentMethod? selectedMethod;
+    for (final method in widget.paymentMethods) {
+      if (method.id == _selectedPaymentMethodId) {
+        selectedMethod = method;
+        break;
+      }
+    }
+
+    Navigator.pop(
+      context,
+      Settlement(
+        id: '',
+        groupId: widget.group.id,
+        fromMemberId: widget.transfer.fromMemberId,
+        toMemberId: widget.transfer.toMemberId,
+        amountInCents: amountCents,
+        date: DateTime.now(),
+        createdBy: widget.currentUserId,
+        paymentMethodId: selectedMethod?.id,
+        paymentMethodName: selectedMethod?.name,
+        notes: _notesController.text.trim(),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final fromName = widget.group.memberName(widget.transfer.fromMemberId);
+    final toName = widget.group.memberName(widget.transfer.toMemberId);
+
+    return AlertDialog(
+      title: const Text('Registrar quitação'),
+      content: SingleChildScrollView(
+        child: Form(
+          key: _formKey,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                '$fromName pagou para $toName',
+                style: Theme.of(context).textTheme.titleSmall
+                    ?.copyWith(fontWeight: FontWeight.bold),
+              ),
+              const SizedBox(height: 16),
+              TextFormField(
+                controller: _amountController,
+                keyboardType: const TextInputType.numberWithOptions(
+                  decimal: true,
+                ),
+                decoration: const InputDecoration(
+                  labelText: 'Valor pago (total ou parcial)',
+                  prefixText: 'R\$ ',
+                ),
+                validator: (value) {
+                  final parsed = CurrencyUtils.parseToCents(value ?? '');
+                  if (parsed == null || parsed <= 0) {
+                    return 'Informe um valor maior que zero.';
+                  }
+                  return null;
+                },
+              ),
+              if (widget.paymentMethods.isNotEmpty) ...[
+                const SizedBox(height: 16),
+                DropdownButtonFormField<String?>(
+                  isExpanded: true,
+                  initialValue: _selectedPaymentMethodId,
+                  decoration: const InputDecoration(
+                    labelText: 'Forma de pagamento (opcional)',
+                    prefixIcon: Icon(Icons.credit_card_outlined),
+                  ),
+                  items: [
+                    const DropdownMenuItem<String?>(
+                      value: null,
+                      child: Text('Não informada'),
+                    ),
+                    ...widget.paymentMethods.map(
+                      (method) => DropdownMenuItem<String?>(
+                        value: method.id,
+                        child: Text(
+                          '${method.name} (${method.type.label})',
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                    ),
+                  ],
+                  onChanged: (value) =>
+                      setState(() => _selectedPaymentMethodId = value),
+                ),
+              ],
+              const SizedBox(height: 16),
+              TextFormField(
+                controller: _notesController,
+                textCapitalization: TextCapitalization.sentences,
+                decoration: const InputDecoration(
+                  labelText: 'Observação (opcional)',
+                  hintText: 'Ex: Pix enviado hoje',
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Cancelar'),
+        ),
+        FilledButton(
+          onPressed: _confirm,
+          child: const Text('Confirmar pagamento'),
+        ),
+      ],
+    );
+  }
+}

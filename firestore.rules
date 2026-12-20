@@ -1,0 +1,123 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ---------------------------------------------------------------
+    // Funções auxiliares
+    // ---------------------------------------------------------------
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function groupPath(groupId) {
+      return /databases/$(database)/documents/groups/$(groupId);
+    }
+
+    // Membro real do grupo (convidados "guest_*" não têm conta, então não entram aqui).
+    function isGroupMember(groupId) {
+      return isSignedIn()
+        && request.auth.uid in get(groupPath(groupId)).data.memberIds;
+    }
+
+    // ---------------------------------------------------------------
+    // users/{uid} — dados 100% privados do próprio usuário
+    // (perfil, monthlySalaryInCents, payment_methods, expenses, fixed_expenses)
+    // ---------------------------------------------------------------
+    match /users/{userId} {
+      allow read, write: if isOwner(userId);
+
+      match /{subcollection}/{docId} {
+        allow read, write: if isOwner(userId);
+      }
+    }
+
+    // ---------------------------------------------------------------
+    // groups/{groupId}
+    // ---------------------------------------------------------------
+    match /groups/{groupId} {
+
+      // Entrada de um novo membro via código de convite:
+      // só pode adicionar o PRÓPRIO uid em memberIds e em members.
+      function isJoining() {
+        let newData = request.resource.data;
+        let oldData = resource.data;
+        return !(request.auth.uid in oldData.memberIds)
+          && request.auth.uid in newData.memberIds
+          && newData.memberIds.size() == oldData.memberIds.size() + 1
+          && newData.memberIds.toSet().difference(oldData.memberIds.toSet())
+               .hasOnly([request.auth.uid])
+          && newData.diff(oldData).affectedKeys()
+               .hasOnly(['memberIds', 'members', 'updatedAt'])
+          && newData.members.diff(oldData.members).affectedKeys()
+               .hasOnly([request.auth.uid])
+          && newData.members[request.auth.uid].id == request.auth.uid;
+      }
+
+      // Edição por quem já é membro (nome, descrição, convidados).
+      // Não permite alterar createdBy, inviteCode nem a lista memberIds.
+      function isMemberEditing() {
+        return request.auth.uid in resource.data.memberIds
+          && request.resource.data.diff(resource.data).affectedKeys()
+               .hasOnly(['name', 'description', 'members', 'updatedAt']);
+      }
+
+      // Leitura direta: membros (ou documento já inexistente, para os streams
+      // não falharem logo após a exclusão do grupo).
+      allow get: if isSignedIn()
+        && (resource == null || request.auth.uid in resource.data.memberIds);
+
+      // Listagem:
+      //  - membros: consulta `memberIds array-contains uid` (aba Grupos);
+      //  - qualquer usuário logado: apenas com limit(1), usado em
+      //    joinGroupByCode (consulta por inviteCode). Limitação conhecida:
+      //    o inviteCode (6 caracteres) é o único segredo; para endurecer,
+      //    migrar para uma coleção `group_invites/{code}` (get direto).
+      allow list: if isSignedIn()
+        && (request.auth.uid in resource.data.memberIds
+            || request.query.limit <= 1);
+
+      // Criação: o criador é o único em memberIds; em members ele deve existir
+      // (convidados "guest_*" iniciais também são gravados aqui).
+      allow create: if isSignedIn()
+        && request.resource.data.createdBy == request.auth.uid
+        && request.resource.data.memberIds == [request.auth.uid]
+        && request.auth.uid in request.resource.data.members.keys();
+
+      allow update: if isSignedIn() && (isJoining() || isMemberEditing());
+
+      // Somente quem criou o grupo pode excluí-lo.
+      allow delete: if isSignedIn() && resource.data.createdBy == request.auth.uid;
+
+      // Despesas, formas de pagamento e quitações: somente membros.
+      match /expenses/{expenseId} {
+        allow read, write: if isGroupMember(groupId);
+      }
+
+      match /payment_methods/{methodId} {
+        allow read, write: if isGroupMember(groupId);
+      }
+
+      match /settlements/{settlementId} {
+        allow read, write: if isGroupMember(groupId);
+      }
+    }
+
+    // ---------------------------------------------------------------
+    // app_config/storage — URL do Micro-Gateway (somente leitura no app)
+    // ---------------------------------------------------------------
+    match /app_config/{docId} {
+      allow read: if isSignedIn();
+      allow write: if false;
+    }
+
+    // Tudo o que não foi liberado acima fica bloqueado.
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

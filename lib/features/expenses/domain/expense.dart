@@ -1,0 +1,197 @@
+import 'package:cloud_firestore/cloud_firestore.dart';
+
+import '../../../core/utils/split_calculator.dart';
+
+enum ExpenseCategory {
+  food,
+  transport,
+  housing,
+  bills,
+  shopping,
+  leisure,
+  health,
+  other;
+
+  String get label => switch (this) {
+    ExpenseCategory.food => 'Alimentação',
+    ExpenseCategory.transport => 'Transporte',
+    ExpenseCategory.housing => 'Moradia',
+    ExpenseCategory.bills => 'Contas e Serviços',
+    ExpenseCategory.shopping => 'Compras',
+    ExpenseCategory.leisure => 'Lazer',
+    ExpenseCategory.health => 'Saúde',
+    ExpenseCategory.other => 'Outros',
+  };
+
+  static ExpenseCategory fromString(String? value) {
+    return ExpenseCategory.values.firstWhere(
+      (e) => e.name == value,
+      orElse: () => ExpenseCategory.other,
+    );
+  }
+}
+
+class Expense {
+  const Expense({
+    required this.id,
+    required this.ownerId,
+    required this.title,
+    required this.category,
+    required this.totalAmountInCents,
+    required this.date,
+    required this.paidByUserId,
+    required this.splitType,
+    required this.splits,
+    this.groupId,
+    this.paymentMethodId,
+    this.paymentMethodName,
+    this.paymentMethodType,
+    this.paymentMethodOwnerId,
+    this.paymentMethodOwnerName,
+    this.installmentGroupId,
+    this.installmentNumber,
+    this.installmentTotal,
+    this.purchaseTotalInCents,
+    this.notes,
+    this.receiptStorageKey,
+    this.receiptFileName,
+    this.receiptMimeType,
+    this.receiptLocalPath,
+    this.receiptStatus = 'none',
+    this.createdAt,
+  });
+
+  final String id;
+  final String? groupId;
+  final String ownerId;
+  final String title;
+  final ExpenseCategory category;
+  final int totalAmountInCents;
+  final DateTime date;
+  final String paidByUserId;
+
+  // Forma de pagamento + titular (permite calcular dívidas por cartão na Parte 2)
+  final String? paymentMethodId;
+  final String? paymentMethodName;
+  final String? paymentMethodType;
+  final String? paymentMethodOwnerId;
+  final String? paymentMethodOwnerName;
+
+  // Parcelamento (null quando compra à vista)
+  final String? installmentGroupId;
+  final int? installmentNumber;
+  final int? installmentTotal;
+  final int? purchaseTotalInCents;
+
+  final SplitType splitType;
+  final Map<String, int> splits;
+  final String? notes;
+
+  // Metadados da nota fiscal (OCI Object Storage via Micro-Gateway)
+  final String? receiptStorageKey;
+  final String? receiptFileName;
+  final String? receiptMimeType;
+  final String? receiptLocalPath;
+  final String receiptStatus; // 'none' | 'pending_upload' | 'synced' | 'error'
+  final DateTime? createdAt;
+
+  bool get isGroupExpense => groupId != null;
+
+  bool get isInstallment =>
+      installmentTotal != null &&
+      installmentTotal! > 1 &&
+      installmentNumber != null;
+
+  String? get installmentLabel =>
+      isInstallment ? '$installmentNumber/$installmentTotal' : null;
+
+  bool get hasReceipt =>
+      receiptStatus != 'none' &&
+      ((receiptStorageKey != null && receiptStorageKey!.isNotEmpty) ||
+          (receiptLocalPath != null && receiptLocalPath!.isNotEmpty));
+
+  bool get isReceiptPdf => receiptMimeType == 'application/pdf';
+  bool get isReceiptPending => receiptStatus == 'pending_upload';
+  bool get isReceiptSynced => receiptStatus == 'synced';
+  bool get isReceiptError => receiptStatus == 'error';
+
+  factory Expense.fromFirestore(
+    DocumentSnapshot<Map<String, dynamic>> doc, {
+    String? fallbackGroupId,
+  }) {
+    final data = doc.data() ?? {};
+    final rawDate = data['date'];
+    final rawCreatedAt = data['createdAt'];
+    final rawSplits =
+        (data['splits'] as Map<String, dynamic>?) ?? const <String, dynamic>{};
+
+    final parsedSplits = <String, int>{};
+    for (final entry in rawSplits.entries) {
+      if (entry.value is num) {
+        parsedSplits[entry.key] = (entry.value as num).toInt();
+      }
+    }
+
+    return Expense(
+      id: doc.id,
+      groupId: (data['groupId'] as String?) ?? fallbackGroupId,
+      ownerId: (data['ownerId'] as String?) ?? '',
+      title: (data['title'] as String?) ?? 'Sem título',
+      category: ExpenseCategory.fromString(data['category'] as String?),
+      totalAmountInCents: (data['totalAmountInCents'] as num?)?.toInt() ?? 0,
+      date: rawDate is Timestamp ? rawDate.toDate() : DateTime.now(),
+      paidByUserId: (data['paidByUserId'] as String?) ?? '',
+      paymentMethodId: data['paymentMethodId'] as String?,
+      paymentMethodName: data['paymentMethodName'] as String?,
+      paymentMethodType: data['paymentMethodType'] as String?,
+      paymentMethodOwnerId: data['paymentMethodOwnerId'] as String?,
+      paymentMethodOwnerName: data['paymentMethodOwnerName'] as String?,
+      installmentGroupId: data['installmentGroupId'] as String?,
+      installmentNumber: (data['installmentNumber'] as num?)?.toInt(),
+      installmentTotal: (data['installmentTotal'] as num?)?.toInt(),
+      purchaseTotalInCents: (data['purchaseTotalInCents'] as num?)?.toInt(),
+      splitType: SplitType.fromString(data['splitType'] as String?),
+      splits: parsedSplits,
+      notes: data['notes'] as String?,
+      receiptStorageKey:
+          (data['receiptStorageKey'] as String?) ??
+          (data['receiptUrl'] as String?),
+      receiptFileName: data['receiptFileName'] as String?,
+      receiptMimeType: data['receiptMimeType'] as String?,
+      receiptLocalPath: data['receiptLocalPath'] as String?,
+      receiptStatus: (data['receiptStatus'] as String?) ?? 'none',
+      createdAt: rawCreatedAt is Timestamp ? rawCreatedAt.toDate() : null,
+    );
+  }
+
+  Map<String, dynamic> toMap({required bool isNew}) {
+    return {
+      'groupId': groupId,
+      'ownerId': ownerId,
+      'title': title.trim(),
+      'category': category.name,
+      'totalAmountInCents': totalAmountInCents,
+      'date': Timestamp.fromDate(date),
+      'paidByUserId': paidByUserId,
+      'paymentMethodId': paymentMethodId,
+      'paymentMethodName': paymentMethodName,
+      'paymentMethodType': paymentMethodType,
+      'paymentMethodOwnerId': paymentMethodOwnerId,
+      'paymentMethodOwnerName': paymentMethodOwnerName,
+      'installmentGroupId': installmentGroupId,
+      'installmentNumber': installmentNumber,
+      'installmentTotal': installmentTotal,
+      'purchaseTotalInCents': purchaseTotalInCents,
+      'splitType': splitType.name,
+      'splits': splits,
+      'notes': notes?.trim().isNotEmpty == true ? notes!.trim() : null,
+      'receiptStorageKey': receiptStorageKey,
+      'receiptFileName': receiptFileName,
+      'receiptMimeType': receiptMimeType,
+      'receiptLocalPath': receiptLocalPath,
+      'receiptStatus': receiptStatus,
+      'updatedAt': FieldValue.serverTimestamp(),
+      if (isNew) 'createdAt': FieldValue.serverTimestamp(),
+    };
+  }
+}

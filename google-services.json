@@ -1,0 +1,54 @@
+{
+  "project_info": {
+    "project_number": "755893397023",
+    "project_id": "gestao-de-contas-app",
+    "storage_bucket": "gestao-de-contas-app.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:755893397023:android:4498ce411a8a78f2d8d72a",
+        "android_client_info": {
+          "package_name": "com.emmanuelcdasilva.gestao_contas_app"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "755893397023-nel990n63gk28a845uoajbomkbv1vmuj.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.emmanuelcdasilva.gestao_contas_app",
+            "certificate_hash": "ecf07f9dc90652568753c8c7718810414d110010"
+          }
+        },
+        {
+          "client_id": "755893397023-e3o3540847u08qurkjo09k28g815pvf3.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDdr6ZkBMZ3TayHpolOkCSdAFhchX8ZJAA"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "755893397023-e3o3540847u08qurkjo09k28g815pvf3.apps.googleusercontent.com",
+              "client_type": 3
+            },
+            {
+              "client_id": "755893397023-i3i2e84cualuun4sisqdnijmkphaig4u.apps.googleusercontent.com",
+              "client_type": 2,
+              "ios_info": {
+                "bundle_id": "com.emmanuelcdasilva.gestaoContasApp"
+              }
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

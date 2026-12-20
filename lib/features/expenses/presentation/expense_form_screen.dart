@@ -1,0 +1,1396 @@
+import 'dart:async';
+import 'dart:io';
+
+import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
+import 'package:intl/intl.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../../../core/storage/receipt_processor.dart';
+import '../../../core/storage/receipt_providers.dart';
+import '../../../core/storage/receipt_sync_service.dart';
+import '../../../core/theme/app_theme.dart';
+import '../../../core/utils/currency_utils.dart';
+import '../../../core/utils/installment_calculator.dart';
+import '../../../core/utils/split_calculator.dart';
+import '../../auth/presentation/auth_providers.dart';
+import '../../groups/domain/group.dart';
+import '../../payment_methods/domain/payment_method.dart';
+import '../../payment_methods/presentation/group_payment_methods_screen.dart';
+import '../../payment_methods/presentation/payment_method_providers.dart';
+import '../../settings/presentation/local_settings_providers.dart';
+import '../../settings/presentation/settings_providers.dart';
+import '../domain/expense.dart';
+import 'expense_category_ui.dart';
+import 'expense_providers.dart';
+
+class ExpenseFormArgs {
+  const ExpenseFormArgs({this.group, this.existing});
+
+  final Group? group;
+  final Expense? existing;
+}
+
+class ExpenseFormScreen extends ConsumerStatefulWidget {
+  const ExpenseFormScreen({super.key, this.group, this.existing});
+
+  final Group? group;
+  final Expense? existing;
+
+  @override
+  ConsumerState<ExpenseFormScreen> createState() => _ExpenseFormScreenState();
+}
+
+class _ExpenseFormScreenState extends ConsumerState<ExpenseFormScreen> {
+  final _formKey = GlobalKey<FormState>();
+
+  /// Formato de data escolhido nas Configurações (padrão dd/MM/yyyy).
+  DateFormat get _dateFormat =>
+      DateFormat(ref.read(localSettingsProvider).dateFormat.pattern);
+
+  late final TextEditingController _titleController;
+  late final TextEditingController _amountController;
+  late final TextEditingController _notesController;
+  late final TextEditingController _installmentsController;
+
+  late ExpenseCategory _category;
+  late DateTime _selectedDate;
+  String? _selectedPaymentMethodId;
+
+  // Parcelamento (apenas na criação de nova compra)
+  bool _isInstallment = false;
+  int _installmentCount = 2;
+
+  // Campos exclusivos de grupo
+  late String _paidByUserId;
+  late SplitType _splitType;
+  late Set<String> _selectedParticipantIds;
+  final Map<String, TextEditingController> _exactControllers = {};
+
+  // Estado da nota fiscal no formulário
+  PickedReceipt? _newPickedReceipt;
+  bool _removeExistingReceipt = false;
+  bool _isProcessingReceipt = false;
+
+  bool get _isGroup => widget.group != null;
+  bool get _isEditing => widget.existing != null;
+  bool get _hasExistingReceipt =>
+      widget.existing?.hasReceipt == true && !_removeExistingReceipt;
+
+  @override
+  void initState() {
+    super.initState();
+    final existing = widget.existing;
+    final currentUserId = ref.read(authStateProvider).value?.uid ?? '';
+
+    _titleController = TextEditingController(text: existing?.title ?? '');
+    _amountController = TextEditingController(
+      text: existing != null
+          ? CurrencyUtils.formatCentsForInput(existing.totalAmountInCents)
+          : '',
+    );
+    _notesController = TextEditingController(text: existing?.notes ?? '');
+    _installmentsController = TextEditingController(text: '$_installmentCount');
+
+    // Padrões das Configurações valem só para NOVAS despesas; ao editar,
+    // prevalecem os valores da despesa existente.
+    final defaults = ref.read(appSettingsProvider);
+
+    _category =
+        existing?.category ?? defaults.defaultCategory ?? ExpenseCategory.food;
+    _selectedDate = existing?.date ?? DateTime.now();
+    // A forma de pagamento padrão é pessoal; formas de grupo têm outros ids.
+    _selectedPaymentMethodId =
+        existing?.paymentMethodId ??
+        (_isGroup ? null : defaults.defaultPaymentMethodId);
+    _splitType =
+        existing?.splitType ??
+        (_isGroup ? defaults.defaultSplitType : SplitType.equal);
+
+    if (_isGroup) {
+      final members = widget.group!.sortedMembers;
+      final memberIdSet = members.map((m) => m.id).toSet();
+
+      if (existing != null && memberIdSet.contains(existing.paidByUserId)) {
+        _paidByUserId = existing.paidByUserId;
+      } else if (memberIdSet.contains(currentUserId)) {
+        _paidByUserId = currentUserId;
+      } else {
+        _paidByUserId = members.isNotEmpty ? members.first.id : currentUserId;
+      }
+
+      if (existing != null && existing.splits.isNotEmpty) {
+        _selectedParticipantIds = existing.splits.keys
+            .where(memberIdSet.contains)
+            .toSet();
+      } else {
+        _selectedParticipantIds = memberIdSet;
+      }
+
+      for (final member in members) {
+        final initialCents = existing?.splits[member.id];
+        _exactControllers[member.id] = TextEditingController(
+          text: initialCents != null && initialCents > 0
+              ? CurrencyUtils.formatCentsForInput(initialCents)
+              : '',
+        );
+      }
+    } else {
+      _paidByUserId = currentUserId;
+      _selectedParticipantIds = {currentUserId};
+    }
+  }
+
+  @override
+  void dispose() {
+    _titleController.dispose();
+    _amountController.dispose();
+    _notesController.dispose();
+    _installmentsController.dispose();
+    for (final controller in _exactControllers.values) {
+      controller.dispose();
+    }
+    super.dispose();
+  }
+
+  int get _parsedTotalCents =>
+      CurrencyUtils.parseToCents(_amountController.text) ?? 0;
+
+  void _setInstallmentCount(int value) {
+    final clamped = value.clamp(
+      InstallmentCalculator.minInstallments,
+      InstallmentCalculator.maxInstallments,
+    );
+    setState(() {
+      _installmentCount = clamped;
+      _installmentsController.text = '$clamped';
+    });
+  }
+
+  void _fillExactEqually() {
+    final total = _parsedTotalCents;
+    if (total <= 0 || !_isGroup) return;
+
+    final memberIds = widget.group!.sortedMembers.map((m) => m.id).toList();
+    if (memberIds.isEmpty) return;
+
+    final equalMap = SplitCalculator.calculateEqualSplit(
+      totalAmountInCents: total,
+      participantIds: memberIds,
+    );
+
+    setState(() {
+      for (final entry in equalMap.entries) {
+        _exactControllers[entry.key]?.text = CurrencyUtils.formatCentsForInput(
+          entry.value,
+        );
+      }
+    });
+  }
+
+  Future<void> _pickDate() async {
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: _selectedDate,
+      firstDate: DateTime(2020),
+      lastDate: DateTime(2100),
+    );
+    if (picked != null) {
+      setState(() => _selectedDate = picked);
+    }
+  }
+
+  Future<void> _pickReceipt(
+    Future<PickedReceipt?> Function(ReceiptProcessor processor) action,
+  ) async {
+    setState(() => _isProcessingReceipt = true);
+    try {
+      final processor = ref.read(receiptProcessorProvider);
+      final picked = await action(processor);
+      if (picked != null && mounted) {
+        setState(() {
+          _newPickedReceipt = picked;
+          _removeExistingReceipt = false;
+        });
+      }
+    } on ReceiptProcessingException catch (e) {
+      _showError(e.message);
+    } catch (e) {
+      _showError('Erro ao anexar nota fiscal: $e');
+    } finally {
+      if (mounted) setState(() => _isProcessingReceipt = false);
+    }
+  }
+
+  Future<void> _quickAddGroupPaymentMethod() async {
+    if (!_isGroup) return;
+    final createdId = await showGroupPaymentMethodFormSheet(
+      context,
+      group: widget.group!,
+      initialOwnerMemberId: _paidByUserId,
+    );
+    if (createdId != null && mounted) {
+      setState(() => _selectedPaymentMethodId = createdId);
+    }
+  }
+
+  /// Ordena as formas do grupo priorizando as do pagante atual, depois compartilhadas.
+  List<PaymentMethod> _sortGroupMethods(List<PaymentMethod> methods) {
+    final sorted = [...methods];
+    int rank(PaymentMethod m) {
+      if (m.ownerMemberId == _paidByUserId) return 0;
+      if (m.ownerMemberId == null) return 1;
+      return 2;
+    }
+
+    sorted.sort((a, b) {
+      final r = rank(a).compareTo(rank(b));
+      if (r != 0) return r;
+      return a.name.toLowerCase().compareTo(b.name.toLowerCase());
+    });
+    return sorted;
+  }
+
+  String _formatPaymentMethodLabel(PaymentMethod method) {
+    if (!_isGroup) {
+      return '${method.name} (${method.type.label})';
+    }
+    final ownerSuffix = method.ownerMemberId != null
+        ? widget.group!.memberName(method.ownerMemberId!)
+        : 'Grupo';
+    return '${method.name} (${method.type.label} • $ownerSuffix)';
+  }
+
+  /// Tenta montar os splits atuais sem lançar exceção (para prévia do parcelamento).
+  Map<String, int>? _tryComputeCurrentSplits(int totalCents) {
+    if (totalCents <= 0) return null;
+
+    if (!_isGroup) {
+      final uid = ref.read(authStateProvider).value?.uid ?? '';
+      return uid.isNotEmpty ? {uid: totalCents} : null;
+    }
+
+    try {
+      if (_splitType == SplitType.equal) {
+        return SplitCalculator.calculateEqualSplit(
+          totalAmountInCents: totalCents,
+          participantIds: _selectedParticipantIds.toList(),
+        );
+      } else {
+        final exactMap = <String, int>{};
+        for (final entry in _exactControllers.entries) {
+          final raw = entry.value.text.trim();
+          if (raw.isEmpty) continue;
+          final parsed = CurrencyUtils.parseToCents(raw);
+          if (parsed == null) return null;
+          exactMap[entry.key] = parsed;
+        }
+        return SplitCalculator.validateExactSplit(
+          totalAmountInCents: totalCents,
+          exactSplitsInCents: exactMap,
+        );
+      }
+    } on SplitValidationException {
+      return null;
+    }
+  }
+
+  void _save(List<PaymentMethod> availableMethods) {
+    if (!_formKey.currentState!.validate()) return;
+
+    final currentUser = ref.read(authStateProvider).value;
+    final appUser = ref.read(currentAppUserProvider).value;
+    if (currentUser == null) return;
+
+    final totalCents = CurrencyUtils.parseToCents(_amountController.text);
+    if (totalCents == null || totalCents <= 0) {
+      _showError('Informe um valor total maior que zero.');
+      return;
+    }
+
+    Map<String, int> computedSplits;
+    try {
+      if (!_isGroup) {
+        computedSplits = {currentUser.uid: totalCents};
+      } else if (_splitType == SplitType.equal) {
+        computedSplits = SplitCalculator.calculateEqualSplit(
+          totalAmountInCents: totalCents,
+          participantIds: _selectedParticipantIds.toList(),
+        );
+      } else {
+        final exactMap = <String, int>{};
+        for (final entry in _exactControllers.entries) {
+          final raw = entry.value.text.trim();
+          if (raw.isEmpty) continue;
+          final parsed = CurrencyUtils.parseToCents(raw);
+          if (parsed == null) {
+            final name = widget.group!.memberName(entry.key);
+            throw SplitValidationException(
+              'Valor inválido informado para $name.',
+            );
+          }
+          exactMap[entry.key] = parsed;
+        }
+        computedSplits = SplitCalculator.validateExactSplit(
+          totalAmountInCents: totalCents,
+          exactSplitsInCents: exactMap,
+        );
+      }
+    } on SplitValidationException catch (e) {
+      _showError(e.message);
+      return;
+    }
+
+    PaymentMethod? selectedMethod;
+    for (final m in availableMethods) {
+      if (m.id == _selectedPaymentMethodId) {
+        selectedMethod = m;
+        break;
+      }
+    }
+
+    final String? methodOwnerId;
+    final String? methodOwnerName;
+    if (selectedMethod == null) {
+      methodOwnerId = null;
+      methodOwnerName = null;
+    } else if (_isGroup) {
+      methodOwnerId = selectedMethod.ownerMemberId;
+      methodOwnerName = selectedMethod.ownerMemberId != null
+          ? widget.group!.memberName(selectedMethod.ownerMemberId!)
+          : 'Grupo';
+    } else {
+      methodOwnerId = currentUser.uid;
+      methodOwnerName = appUser?.name ?? currentUser.displayName ?? 'Você';
+    }
+
+    final expenseRepo = ref.read(expenseRepositoryProvider);
+    final syncService = ref.read(receiptSyncServiceProvider);
+    final processor = ref.read(receiptProcessorProvider);
+    final ownerId = widget.existing?.ownerId ?? currentUser.uid;
+
+    // ── Fluxo 1: Nova compra PARCELADA (gera N parcelas vinculadas) ──
+    if (!_isEditing && _isInstallment) {
+      final parsedCount =
+          int.tryParse(_installmentsController.text.trim()) ??
+          _installmentCount;
+
+      List<InstallmentPlanItem> plan;
+      try {
+        plan = InstallmentCalculator.generatePlan(
+          totalAmountInCents: totalCents,
+          installmentCount: parsedCount,
+          firstDate: _selectedDate,
+          totalSplits: computedSplits,
+        );
+      } on InstallmentValidationException catch (e) {
+        _showError(e.message);
+        return;
+      }
+
+      final installmentGroupId = expenseRepo.generateExpenseId();
+      final expensesToSave = <Expense>[];
+      PendingReceiptUpload? firstInstallmentUpload;
+
+      for (var i = 0; i < plan.length; i++) {
+        final item = plan[i];
+        final expenseId = expenseRepo.generateExpenseId();
+
+        String? receiptStorageKey;
+        String? receiptFileName;
+        String? receiptMimeType;
+        String? receiptLocalPath;
+        String receiptStatus = 'none';
+
+        // Vincula a nota fiscal à 1ª parcela
+        if (i == 0 && _newPickedReceipt != null) {
+          receiptStorageKey = processor.buildStorageKey(
+            ownerId: ownerId,
+            expenseId: expenseId,
+            groupId: widget.group?.id,
+            mimeType: _newPickedReceipt!.mimeType,
+          );
+          receiptFileName = _newPickedReceipt!.fileName;
+          receiptMimeType = _newPickedReceipt!.mimeType;
+          receiptLocalPath = _newPickedReceipt!.localPath;
+          receiptStatus = 'pending_upload';
+
+          firstInstallmentUpload = PendingReceiptUpload(
+            expenseId: expenseId,
+            ownerId: ownerId,
+            groupId: widget.group?.id,
+            storageKey: receiptStorageKey,
+            localPath: receiptLocalPath,
+            mimeType: receiptMimeType,
+          );
+        }
+
+        expensesToSave.add(
+          Expense(
+            id: expenseId,
+            groupId: widget.group?.id,
+            ownerId: ownerId,
+            title: _titleController.text.trim(),
+            category: _category,
+            totalAmountInCents: item.amountInCents,
+            date: item.dueDate,
+            paidByUserId: _isGroup ? _paidByUserId : currentUser.uid,
+            paymentMethodId: selectedMethod?.id,
+            paymentMethodName: selectedMethod?.name,
+            paymentMethodType: selectedMethod?.type.name,
+            paymentMethodOwnerId: methodOwnerId,
+            paymentMethodOwnerName: methodOwnerName,
+            installmentGroupId: installmentGroupId,
+            installmentNumber: item.installmentNumber,
+            installmentTotal: item.installmentTotal,
+            purchaseTotalInCents: totalCents,
+            splitType: _isGroup ? _splitType : SplitType.equal,
+            splits: item.splits,
+            notes: _notesController.text.trim(),
+            receiptStorageKey: receiptStorageKey,
+            receiptFileName: receiptFileName,
+            receiptMimeType: receiptMimeType,
+            receiptLocalPath: receiptLocalPath,
+            receiptStatus: receiptStatus,
+          ),
+        );
+      }
+
+      expenseRepo.saveInstallmentExpenses(expenses: expensesToSave);
+
+      if (firstInstallmentUpload != null) {
+        unawaited(syncService.enqueueUpload(firstInstallmentUpload));
+      }
+
+      Navigator.pop(context);
+      return;
+    }
+
+    // ── Fluxo 2: Compra à vista ou edição de lançamento existente ──
+    final expenseId = _isEditing
+        ? widget.existing!.id
+        : expenseRepo.generateExpenseId();
+
+    String? receiptStorageKey = widget.existing?.receiptStorageKey;
+    String? receiptFileName = widget.existing?.receiptFileName;
+    String? receiptMimeType = widget.existing?.receiptMimeType;
+    String? receiptLocalPath = widget.existing?.receiptLocalPath;
+    String receiptStatus = widget.existing?.receiptStatus ?? 'none';
+
+    final oldStorageKeyToDelete = widget.existing?.receiptStorageKey;
+
+    if (_newPickedReceipt != null) {
+      if (oldStorageKeyToDelete != null && oldStorageKeyToDelete.isNotEmpty) {
+        unawaited(syncService.enqueueDelete(oldStorageKeyToDelete));
+      }
+
+      receiptStorageKey = processor.buildStorageKey(
+        ownerId: ownerId,
+        expenseId: expenseId,
+        groupId: widget.group?.id,
+        mimeType: _newPickedReceipt!.mimeType,
+      );
+      receiptFileName = _newPickedReceipt!.fileName;
+      receiptMimeType = _newPickedReceipt!.mimeType;
+      receiptLocalPath = _newPickedReceipt!.localPath;
+      receiptStatus = 'pending_upload';
+    } else if (_removeExistingReceipt) {
+      if (oldStorageKeyToDelete != null && oldStorageKeyToDelete.isNotEmpty) {
+        unawaited(syncService.enqueueDelete(oldStorageKeyToDelete));
+      }
+      receiptStorageKey = null;
+      receiptFileName = null;
+      receiptMimeType = null;
+      receiptLocalPath = null;
+      receiptStatus = 'none';
+    }
+
+    final expense = Expense(
+      id: expenseId,
+      groupId: widget.group?.id,
+      ownerId: ownerId,
+      title: _titleController.text.trim(),
+      category: _category,
+      totalAmountInCents: totalCents,
+      date: _selectedDate,
+      paidByUserId: _isGroup ? _paidByUserId : currentUser.uid,
+      paymentMethodId: selectedMethod?.id,
+      paymentMethodName: selectedMethod?.name,
+      paymentMethodType: selectedMethod?.type.name,
+      paymentMethodOwnerId: methodOwnerId,
+      paymentMethodOwnerName: methodOwnerName,
+      installmentGroupId: widget.existing?.installmentGroupId,
+      installmentNumber: widget.existing?.installmentNumber,
+      installmentTotal: widget.existing?.installmentTotal,
+      purchaseTotalInCents: widget.existing?.purchaseTotalInCents,
+      splitType: _isGroup ? _splitType : SplitType.equal,
+      splits: computedSplits,
+      notes: _notesController.text.trim(),
+      receiptStorageKey: receiptStorageKey,
+      receiptFileName: receiptFileName,
+      receiptMimeType: receiptMimeType,
+      receiptLocalPath: receiptLocalPath,
+      receiptStatus: receiptStatus,
+    );
+
+    expenseRepo.saveExpense(expense: expense, isNew: !_isEditing);
+
+    if (_newPickedReceipt != null && receiptStorageKey != null) {
+      unawaited(
+        syncService.enqueueUpload(
+          PendingReceiptUpload(
+            expenseId: expenseId,
+            ownerId: ownerId,
+            groupId: widget.group?.id,
+            storageKey: receiptStorageKey,
+            localPath: _newPickedReceipt!.localPath,
+            mimeType: _newPickedReceipt!.mimeType,
+          ),
+        ),
+      );
+    }
+
+    Navigator.pop(context);
+  }
+
+  void _showError(String message) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(message),
+        backgroundColor: Theme.of(context).colorScheme.error,
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final financialColors = theme.extension<FinancialColors>();
+
+    final rawPaymentMethods = _isGroup
+        ? (ref.watch(groupPaymentMethodsProvider(widget.group!.id)).value ??
+              const <PaymentMethod>[])
+        : (ref.watch(paymentMethodsProvider).value ?? const <PaymentMethod>[]);
+
+    final paymentMethods = _isGroup
+        ? _sortGroupMethods(rawPaymentMethods)
+        : rawPaymentMethods;
+
+    final validPaymentMethodId =
+        paymentMethods.any((m) => m.id == _selectedPaymentMethodId)
+        ? _selectedPaymentMethodId
+        : null;
+
+    return Scaffold(
+      appBar: AppBar(
+        title: Text(
+          _isEditing
+              ? 'Editar despesa'
+              : _isGroup
+              ? 'Despesa • ${widget.group!.name}'
+              : 'Nova despesa pessoal',
+        ),
+      ),
+      body: Form(
+        key: _formKey,
+        child: ListView(
+          padding: const EdgeInsets.fromLTRB(20, 20, 20, 32),
+          children: [
+            if (_isEditing && widget.existing!.isInstallment) ...[
+              Card(
+                color: theme.colorScheme.secondaryContainer,
+                child: Padding(
+                  padding: const EdgeInsets.all(12),
+                  child: Row(
+                    children: [
+                      Icon(
+                        Icons.calendar_month_outlined,
+                        color: theme.colorScheme.onSecondaryContainer,
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Text(
+                          'Editando parcela ${widget.existing!.installmentLabel}'
+                          '${widget.existing!.purchaseTotalInCents != null ? ' (compra total de ${CurrencyUtils.formatCents(widget.existing!.purchaseTotalInCents!)})' : ''}.',
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: theme.colorScheme.onSecondaryContainer,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              const SizedBox(height: 16),
+            ],
+            TextFormField(
+              controller: _titleController,
+              textCapitalization: TextCapitalization.sentences,
+              decoration: const InputDecoration(
+                labelText: 'Descrição (ex: Mercado, TV Online, Pizza)',
+                prefixIcon: Icon(Icons.description_outlined),
+              ),
+              validator: (value) {
+                if (value == null || value.trim().length < 2) {
+                  return 'Informe uma descrição para a despesa.';
+                }
+                return null;
+              },
+            ),
+            const SizedBox(height: 16),
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Expanded(
+                  child: TextFormField(
+                    controller: _amountController,
+                    keyboardType: const TextInputType.numberWithOptions(
+                      decimal: true,
+                    ),
+                    onChanged: (_) => setState(() {}),
+                    decoration: InputDecoration(
+                      labelText: !_isEditing && _isInstallment
+                          ? 'Valor total da compra'
+                          : 'Valor total',
+                      hintText: '0,00',
+                      prefixText: 'R\$ ',
+                    ),
+                    validator: (value) {
+                      final parsed = CurrencyUtils.parseToCents(value ?? '');
+                      if (parsed == null || parsed <= 0) {
+                        return 'Valor inválido.';
+                      }
+                      return null;
+                    },
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: InkWell(
+                    onTap: _pickDate,
+                    borderRadius: BorderRadius.circular(12),
+                    child: InputDecorator(
+                      decoration: InputDecoration(
+                        labelText: !_isEditing && _isInstallment
+                            ? '1ª parcela'
+                            : 'Data',
+                        contentPadding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 16,
+                        ),
+                        prefixIcon: const Padding(
+                          padding: EdgeInsets.only(left: 12, right: 6),
+                          child: Icon(Icons.calendar_today_outlined, size: 18),
+                        ),
+                        prefixIconConstraints: const BoxConstraints(
+                          minWidth: 0,
+                          minHeight: 0,
+                        ),
+                      ),
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        alignment: Alignment.centerLeft,
+                        child: Text(
+                          _dateFormat.format(_selectedDate),
+                          maxLines: 1,
+                          softWrap: false,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 16),
+            DropdownButtonFormField<ExpenseCategory>(
+              initialValue: _category,
+              decoration: const InputDecoration(
+                labelText: 'Categoria',
+                prefixIcon: Icon(Icons.category_outlined),
+              ),
+              items: ExpenseCategory.values
+                  .map(
+                    (cat) => DropdownMenuItem(
+                      value: cat,
+                      child: Row(
+                        children: [
+                          Icon(cat.icon, size: 18),
+                          const SizedBox(width: 10),
+                          Text(cat.label),
+                        ],
+                      ),
+                    ),
+                  )
+                  .toList(),
+              onChanged: (value) {
+                if (value != null) setState(() => _category = value);
+              },
+            ),
+            if (_isGroup) ...[
+              const SizedBox(height: 20),
+              Text(
+                'Pagamento e Divisão do Grupo',
+                style: theme.textTheme.titleMedium?.copyWith(
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+              const SizedBox(height: 12),
+              DropdownButtonFormField<String>(
+                initialValue: _paidByUserId,
+                decoration: const InputDecoration(
+                  labelText: 'Quem pagou?',
+                  prefixIcon: Icon(Icons.person_outline),
+                ),
+                items: widget.group!.sortedMembers
+                    .map(
+                      (member) => DropdownMenuItem(
+                        value: member.id,
+                        child: Text(member.name),
+                      ),
+                    )
+                    .toList(),
+                onChanged: (value) {
+                  if (value != null) setState(() => _paidByUserId = value);
+                },
+              ),
+            ],
+            const SizedBox(height: 16),
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Expanded(
+                  child: DropdownButtonFormField<String?>(
+                    key: ValueKey(
+                      'pm_${_isGroup ? widget.group!.id : 'p'}_${paymentMethods.length}_$validPaymentMethodId',
+                    ),
+                    isExpanded: true,
+                    initialValue: validPaymentMethodId,
+                    decoration: InputDecoration(
+                      labelText: _isGroup
+                          ? 'Forma de pagamento (Grupo)'
+                          : 'Forma de pagamento',
+                      prefixIcon: const Icon(Icons.credit_card_outlined),
+                    ),
+                    items: [
+                      const DropdownMenuItem<String?>(
+                        value: null,
+                        child: Text('Não informada'),
+                      ),
+                      ...paymentMethods.map(
+                        (method) => DropdownMenuItem<String?>(
+                          value: method.id,
+                          child: Text(
+                            _formatPaymentMethodLabel(method),
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                      ),
+                    ],
+                    onChanged: (value) =>
+                        setState(() => _selectedPaymentMethodId = value),
+                  ),
+                ),
+                if (_isGroup) ...[
+                  const SizedBox(width: 8),
+                  Padding(
+                    padding: const EdgeInsets.only(top: 4),
+                    child: OutlinedButton.icon(
+                      onPressed: _quickAddGroupPaymentMethod,
+                      style: OutlinedButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 14,
+                        ),
+                      ),
+                      icon: const Icon(Icons.add, size: 18),
+                      label: const Text('Nova'),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+            if (_isGroup && paymentMethods.isEmpty)
+              Padding(
+                padding: const EdgeInsets.only(top: 6, left: 4),
+                child: Text(
+                  'Toque em "+ Nova" para cadastrar o cartão de quem pagou esta compra.',
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: theme.colorScheme.onSurfaceVariant,
+                  ),
+                ),
+              ),
+            if (_isGroup) ...[
+              const SizedBox(height: 16),
+              SegmentedButton<SplitType>(
+                segments: const [
+                  ButtonSegment(
+                    value: SplitType.equal,
+                    icon: Icon(Icons.balance_rounded),
+                    label: Text('Igual para todos'),
+                  ),
+                  ButtonSegment(
+                    value: SplitType.exact,
+                    icon: Icon(Icons.tune_rounded),
+                    label: Text('Valores diferentes'),
+                  ),
+                ],
+                selected: {_splitType},
+                onSelectionChanged: (selection) {
+                  setState(() => _splitType = selection.first);
+                },
+              ),
+              const SizedBox(height: 16),
+              if (_splitType == SplitType.equal)
+                _buildEqualSplitCard(theme)
+              else
+                _buildExactSplitCard(theme, financialColors),
+            ],
+            if (!_isEditing) ...[
+              const SizedBox(height: 20),
+              _buildInstallmentsCard(theme),
+            ],
+            const SizedBox(height: 20),
+            _buildReceiptCard(theme),
+            const SizedBox(height: 16),
+            TextFormField(
+              controller: _notesController,
+              maxLines: 2,
+              textCapitalization: TextCapitalization.sentences,
+              decoration: const InputDecoration(
+                labelText: 'Observações (opcional)',
+                prefixIcon: Icon(Icons.notes_outlined),
+              ),
+            ),
+            const SizedBox(height: 24),
+            FilledButton.icon(
+              onPressed: _isProcessingReceipt
+                  ? null
+                  : () => _save(paymentMethods),
+              style: FilledButton.styleFrom(
+                padding: const EdgeInsets.symmetric(vertical: 14),
+              ),
+              icon: const Icon(Icons.check_rounded),
+              label: Text(
+                _isEditing
+                    ? 'Salvar alterações'
+                    : _isInstallment
+                    ? 'Registrar compra em ${_installmentCount}x'
+                    : 'Registrar despesa',
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildInstallmentsCard(ThemeData theme) {
+    final total = _parsedTotalCents;
+    final splits = _tryComputeCurrentSplits(total);
+    List<InstallmentPlanItem>? previewPlan;
+
+    if (_isInstallment && total > 0 && splits != null) {
+      try {
+        previewPlan = InstallmentCalculator.generatePlan(
+          totalAmountInCents: total,
+          installmentCount: _installmentCount,
+          firstDate: _selectedDate,
+          totalSplits: splits,
+        );
+      } catch (_) {
+        previewPlan = null;
+      }
+    }
+
+    const quickOptions = [2, 3, 4, 6, 10, 12];
+
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              secondary: Icon(
+                Icons.calendar_month_rounded,
+                color: theme.colorScheme.primary,
+              ),
+              title: const Text(
+                'Compra parcelada',
+                style: TextStyle(fontWeight: FontWeight.bold),
+              ),
+              subtitle: Text(
+                _isGroup
+                    ? 'Gera parcelas mensais divididas entre o grupo'
+                    : 'Divide o valor em parcelas mensais',
+              ),
+              value: _isInstallment,
+              onChanged: (value) => setState(() => _isInstallment = value),
+            ),
+            if (_isInstallment) ...[
+              const SizedBox(height: 12),
+              Wrap(
+                spacing: 8,
+                runSpacing: 6,
+                children: quickOptions.map((n) {
+                  return ChoiceChip(
+                    label: Text('${n}x'),
+                    selected: _installmentCount == n,
+                    onSelected: (_) => _setInstallmentCount(n),
+                  );
+                }).toList(),
+              ),
+              const SizedBox(height: 12),
+              TextFormField(
+                controller: _installmentsController,
+                keyboardType: TextInputType.number,
+                inputFormatters: [
+                  FilteringTextInputFormatter.digitsOnly,
+                  LengthLimitingTextInputFormatter(2),
+                ],
+                decoration: const InputDecoration(
+                  labelText: 'Número de parcelas (2 a 48)',
+                  prefixIcon: Icon(Icons.format_list_numbered_rounded),
+                ),
+                onChanged: (value) {
+                  final parsed = int.tryParse(value);
+                  if (parsed != null &&
+                      parsed >= InstallmentCalculator.minInstallments &&
+                      parsed <= InstallmentCalculator.maxInstallments) {
+                    setState(() => _installmentCount = parsed);
+                  }
+                },
+                validator: (value) {
+                  if (!_isInstallment) return null;
+                  final parsed = int.tryParse(value?.trim() ?? '');
+                  if (parsed == null ||
+                      parsed < InstallmentCalculator.minInstallments ||
+                      parsed > InstallmentCalculator.maxInstallments) {
+                    return 'Informe um número entre 2 e 48.';
+                  }
+                  return null;
+                },
+              ),
+              if (previewPlan != null && previewPlan.isNotEmpty) ...[
+                const SizedBox(height: 14),
+                Container(
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: theme.colorScheme.surfaceContainerHighest,
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'Prévia do parcelamento (${previewPlan.length}x)',
+                        style: theme.textTheme.labelLarge?.copyWith(
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        '1ª parcela: ${CurrencyUtils.formatCents(previewPlan.first.amountInCents)} em ${_dateFormat.format(previewPlan.first.dueDate)}'
+                        '\nÚltima: ${CurrencyUtils.formatCents(previewPlan.last.amountInCents)} em ${_dateFormat.format(previewPlan.last.dueDate)}',
+                        style: theme.textTheme.bodySmall,
+                      ),
+                      if (_isGroup && splits != null) ...[
+                        const Divider(height: 16),
+                        ...splits.entries.map((entry) {
+                          final memberName = widget.group!.memberName(
+                            entry.key,
+                          );
+                          final firstShare =
+                              previewPlan!.first.splits[entry.key] ?? 0;
+                          return Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 2),
+                            child: Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              children: [
+                                Expanded(
+                                  child: Text(
+                                    memberName,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: theme.textTheme.bodySmall,
+                                  ),
+                                ),
+                                Text(
+                                  '${previewPlan.length}x ~${CurrencyUtils.formatCents(firstShare)} '
+                                  '(total ${CurrencyUtils.formatCents(entry.value)})',
+                                  style: theme.textTheme.bodySmall?.copyWith(
+                                    fontWeight: FontWeight.w600,
+                                    color: theme.colorScheme.primary,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          );
+                        }),
+                      ],
+                    ],
+                  ),
+                ),
+              ],
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildReceiptCard(ThemeData theme) {
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                Icon(
+                  Icons.receipt_long_rounded,
+                  color: theme.colorScheme.primary,
+                ),
+                const SizedBox(width: 8),
+                Text(
+                  'Nota Fiscal / Comprovante',
+                  style: theme.textTheme.titleSmall?.copyWith(
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            if (_isProcessingReceipt)
+              const Padding(
+                padding: EdgeInsets.symmetric(vertical: 16),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    SizedBox(
+                      width: 20,
+                      height: 20,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    ),
+                    SizedBox(width: 12),
+                    Text('Comprimindo nota fiscal...'),
+                  ],
+                ),
+              )
+            else if (_newPickedReceipt != null)
+              _buildNewReceiptPreview(theme, _newPickedReceipt!)
+            else if (_hasExistingReceipt)
+              _buildExistingReceiptPreview(theme, widget.existing!)
+            else
+              Text(
+                _isInstallment && !_isEditing
+                    ? 'A nota fiscal anexada será vinculada à 1ª parcela da compra (funciona offline).'
+                    : 'Anexe uma foto ou PDF. As fotos são comprimidas automaticamente mantendo os valores legíveis (funciona offline).',
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: theme.colorScheme.onSurfaceVariant,
+                ),
+              ),
+            const SizedBox(height: 12),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                OutlinedButton.icon(
+                  onPressed: _isProcessingReceipt
+                      ? null
+                      : () => _pickReceipt((p) => p.pickFromCamera()),
+                  icon: const Icon(Icons.camera_alt_outlined, size: 18),
+                  label: const Text('Câmera'),
+                ),
+                OutlinedButton.icon(
+                  onPressed: _isProcessingReceipt
+                      ? null
+                      : () => _pickReceipt((p) => p.pickFromGallery()),
+                  icon: const Icon(Icons.photo_library_outlined, size: 18),
+                  label: const Text('Galeria'),
+                ),
+                OutlinedButton.icon(
+                  onPressed: _isProcessingReceipt
+                      ? null
+                      : () => _pickReceipt((p) => p.pickFromFiles()),
+                  icon: const Icon(Icons.attach_file_rounded, size: 18),
+                  label: const Text('Arquivo / PDF'),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildNewReceiptPreview(ThemeData theme, PickedReceipt picked) {
+    return Container(
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(
+        color: theme.colorScheme.surfaceContainerHighest,
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Row(
+        children: [
+          if (picked.isPdf)
+            Icon(
+              Icons.picture_as_pdf_rounded,
+              size: 44,
+              color: theme.colorScheme.error,
+            )
+          else
+            ClipRRect(
+              borderRadius: BorderRadius.circular(8),
+              child: Image.file(
+                File(picked.localPath),
+                width: 56,
+                height: 56,
+                fit: BoxFit.cover,
+              ),
+            ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  picked.fileName,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontWeight: FontWeight.w600),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  '${picked.isPdf ? 'PDF' : 'Imagem comprimida'} • ${picked.formattedSize}',
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: theme.colorScheme.onSurfaceVariant,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          IconButton(
+            tooltip: 'Remover anexo',
+            icon: const Icon(Icons.close_rounded),
+            onPressed: () => setState(() => _newPickedReceipt = null),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildExistingReceiptPreview(ThemeData theme, Expense existing) {
+    return Container(
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(
+        color: theme.colorScheme.surfaceContainerHighest,
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Row(
+        children: [
+          Icon(
+            existing.isReceiptPdf
+                ? Icons.picture_as_pdf_rounded
+                : Icons.image_outlined,
+            size: 36,
+            color: theme.colorScheme.primary,
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  existing.receiptFileName ?? 'Nota fiscal anexada',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontWeight: FontWeight.w600),
+                ),
+                Text(
+                  existing.isReceiptSynced
+                      ? 'Sincronizada na nuvem'
+                      : existing.isReceiptPending
+                      ? 'Aguardando sincronização'
+                      : 'Erro no envio (toque em visualizar)',
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: theme.colorScheme.onSurfaceVariant,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          IconButton(
+            tooltip: 'Visualizar nota',
+            icon: const Icon(Icons.visibility_outlined),
+            onPressed: () => context.push('/receipt-viewer', extra: existing),
+          ),
+          IconButton(
+            tooltip: 'Remover anexo',
+            icon: const Icon(Icons.delete_outline),
+            onPressed: () => setState(() => _removeExistingReceipt = true),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildEqualSplitCard(ThemeData theme) {
+    final members = widget.group!.sortedMembers;
+    final total = _parsedTotalCents;
+
+    Map<String, int> preview = const {};
+    if (total > 0 && _selectedParticipantIds.isNotEmpty) {
+      preview = SplitCalculator.calculateEqualSplit(
+        totalAmountInCents: total,
+        participantIds: _selectedParticipantIds.toList(),
+      );
+    }
+
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 8),
+        child: Column(
+          children: members.map((member) {
+            final isSelected = _selectedParticipantIds.contains(member.id);
+            final share = preview[member.id];
+
+            return CheckboxListTile(
+              value: isSelected,
+              title: Text(member.name),
+              secondary: share != null
+                  ? Text(
+                      CurrencyUtils.formatCents(share),
+                      style: theme.textTheme.bodyMedium?.copyWith(
+                        fontWeight: FontWeight.bold,
+                        color: theme.colorScheme.primary,
+                      ),
+                    )
+                  : null,
+              onChanged: (checked) {
+                setState(() {
+                  if (checked == true) {
+                    _selectedParticipantIds.add(member.id);
+                  } else {
+                    _selectedParticipantIds.remove(member.id);
+                  }
+                });
+              },
+            );
+          }).toList(),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildExactSplitCard(
+    ThemeData theme,
+    FinancialColors? financialColors,
+  ) {
+    final members = widget.group!.sortedMembers;
+    final total = _parsedTotalCents;
+
+    var currentSum = 0;
+    for (final controller in _exactControllers.values) {
+      final parsed = CurrencyUtils.parseToCents(controller.text);
+      if (parsed != null && parsed > 0) {
+        currentSum += parsed;
+      }
+    }
+    final remaining = total - currentSum;
+
+    final Color statusColor;
+    final String statusText;
+    if (total <= 0) {
+      statusColor = theme.colorScheme.onSurfaceVariant;
+      statusText = 'Informe o valor total acima para conferir a divisão.';
+    } else if (remaining == 0) {
+      statusColor = financialColors?.positive ?? Colors.green;
+      statusText = 'Total conferido: ${CurrencyUtils.formatCents(total)} ✓';
+    } else if (remaining > 0) {
+      statusColor = theme.colorScheme.primary;
+      statusText =
+          'Faltam ${CurrencyUtils.formatCents(remaining)} para completar o total.';
+    } else {
+      statusColor = financialColors?.negative ?? theme.colorScheme.error;
+      statusText =
+          'Ultrapassou o total em ${CurrencyUtils.formatCents(remaining.abs())}.';
+    }
+
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Text(
+                  _isInstallment && !_isEditing
+                      ? 'Valor total por pessoa'
+                      : 'Valor por pessoa',
+                  style: theme.textTheme.titleSmall?.copyWith(
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                TextButton(
+                  onPressed: total > 0 ? _fillExactEqually : null,
+                  child: const Text('Preencher igual'),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            ...members.map((member) {
+              final controller = _exactControllers[member.id]!;
+              return Padding(
+                padding: const EdgeInsets.only(bottom: 12),
+                child: Row(
+                  children: [
+                    Expanded(
+                      flex: 3,
+                      child: Text(
+                        member.name,
+                        style: theme.textTheme.bodyLarge,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      flex: 2,
+                      child: TextFormField(
+                        controller: controller,
+                        keyboardType: const TextInputType.numberWithOptions(
+                          decimal: true,
+                        ),
+                        onChanged: (_) => setState(() {}),
+                        decoration: const InputDecoration(
+                          prefixText: 'R\$ ',
+                          hintText: '0,00',
+                          isDense: true,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              );
+            }),
+            const Divider(),
+            const SizedBox(height: 6),
+            Text(
+              statusText,
+              style: theme.textTheme.bodyMedium?.copyWith(
+                fontWeight: FontWeight.w600,
+                color: statusColor,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
