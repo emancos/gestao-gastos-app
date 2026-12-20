@@ -2,6 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../../core/location/location_providers.dart';
 import '../../../core/storage/receipt_providers.dart';
 import '../../dashboard/presentation/dashboard_tab.dart';
 import '../../expenses/presentation/expense_form_screen.dart';
@@ -62,6 +63,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   Widget build(BuildContext context) {
     // Mantém o serviço de fila offline ativo enquanto o usuário estiver logado
     ref.watch(receiptSyncServiceProvider);
+    // Resolve endereços pendentes de despesas registradas offline apenas com GPS
+    ref.watch(locationAddressSyncServiceProvider);
     // Mantém lembretes e alertas de notificação em dia.
     ref.watch(notificationCoordinatorProvider);
     // Ao alternar "Ocultar valores", as abas são recriadas para reformatar os valores.
