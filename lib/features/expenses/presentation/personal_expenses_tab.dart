@@ -192,7 +192,7 @@ class PersonalExpensesTab extends ConsumerWidget {
             else
               ...expenses.map((expense) {
                 final subtitleParts = <String>[
-                  expense.category.label,
+                  expense.categoryLabel,
                   if (expense.isInstallment)
                     'Parcela ${expense.installmentLabel}',
                   dateFormat.format(expense.date),
@@ -207,7 +207,7 @@ class PersonalExpensesTab extends ConsumerWidget {
                       leading: CircleAvatar(
                         backgroundColor: theme.colorScheme.primaryContainer,
                         foregroundColor: theme.colorScheme.onPrimaryContainer,
-                        child: Icon(expense.category.icon),
+                        child: Icon(expense.categoryIcon),
                       ),
                       title: Row(
                         children: [

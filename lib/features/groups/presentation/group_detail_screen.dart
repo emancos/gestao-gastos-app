@@ -31,39 +31,16 @@ class GroupDetailScreen extends ConsumerWidget {
     WidgetRef ref,
     Group group,
   ) async {
-    final nameController = TextEditingController();
-
-    final confirmed = await showDialog<bool>(
+    final name = await showDialog<String>(
       context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Adicionar participante'),
-        content: TextField(
-          controller: nameController,
-          textCapitalization: TextCapitalization.words,
-          decoration: const InputDecoration(
-            labelText: 'Nome do participante',
-            hintText: 'Ex: Ana',
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: const Text('Cancelar'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: const Text('Adicionar'),
-          ),
-        ],
-      ),
+      builder: (_) => const _AddMemberDialog(),
     );
 
-    if (confirmed == true && nameController.text.trim().isNotEmpty) {
+    if (name != null && name.isNotEmpty) {
       ref
           .read(groupRepositoryProvider)
-          .addGuestMember(groupId: group.id, name: nameController.text);
+          .addGuestMember(groupId: group.id, name: name);
     }
-    nameController.dispose();
   }
 
   Future<void> _openSettleDialog(
@@ -616,7 +593,7 @@ class GroupDetailScreen extends ConsumerWidget {
                         leading: CircleAvatar(
                           backgroundColor: theme.colorScheme.primaryContainer,
                           foregroundColor: theme.colorScheme.onPrimaryContainer,
-                          child: Icon(expense.category.icon),
+                          child: Icon(expense.categoryIcon),
                         ),
                         title: Row(
                           children: [
@@ -867,6 +844,48 @@ class _RecordSettlementDialogState extends State<_RecordSettlementDialog> {
         FilledButton(
           onPressed: _confirm,
           child: const Text('Confirmar pagamento'),
+        ),
+      ],
+    );
+  }
+}
+
+class _AddMemberDialog extends StatefulWidget {
+  const _AddMemberDialog();
+
+  @override
+  State<_AddMemberDialog> createState() => _AddMemberDialogState();
+}
+
+class _AddMemberDialogState extends State<_AddMemberDialog> {
+  final _nameController = TextEditingController();
+
+  @override
+  void dispose() {
+    _nameController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('Adicionar participante'),
+      content: TextField(
+        controller: _nameController,
+        textCapitalization: TextCapitalization.words,
+        decoration: const InputDecoration(
+          labelText: 'Nome do participante',
+          hintText: 'Ex: Ana',
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Cancelar'),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.pop(context, _nameController.text.trim()),
+          child: const Text('Adicionar'),
         ),
       ],
     );

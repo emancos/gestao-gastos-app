@@ -19,8 +19,10 @@ import '../../groups/domain/group.dart';
 import '../../payment_methods/domain/payment_method.dart';
 import '../../payment_methods/presentation/group_payment_methods_screen.dart';
 import '../../payment_methods/presentation/payment_method_providers.dart';
+import '../../settings/presentation/expense_categories_screen.dart';
 import '../../settings/presentation/local_settings_providers.dart';
 import '../../settings/presentation/settings_providers.dart';
+import '../domain/custom_expense_category.dart';
 import '../domain/expense.dart';
 import 'expense_category_ui.dart';
 import 'expense_providers.dart';
@@ -55,8 +57,12 @@ class _ExpenseFormScreenState extends ConsumerState<ExpenseFormScreen> {
   late final TextEditingController _installmentsController;
 
   late ExpenseCategory _category;
+  CustomExpenseCategory? _selectedCustomCategory;
   late DateTime _selectedDate;
   String? _selectedPaymentMethodId;
+
+  String get _selectedCategoryKey =>
+      _selectedCustomCategory?.id ?? _category.name;
 
   // Parcelamento (apenas na criação de nova compra)
   bool _isInstallment = false;
@@ -97,8 +103,44 @@ class _ExpenseFormScreenState extends ConsumerState<ExpenseFormScreen> {
     // prevalecem os valores da despesa existente.
     final defaults = ref.read(appSettingsProvider);
 
-    _category =
-        existing?.category ?? defaults.defaultCategory ?? ExpenseCategory.food;
+    if (existing != null) {
+      _category = existing.category;
+      if (existing.hasCustomCategory) {
+        CustomExpenseCategory? matched;
+        for (final item in defaults.customCategories) {
+          if (item.id == existing.customCategoryId) {
+            matched = item;
+            break;
+          }
+        }
+        _selectedCustomCategory =
+            matched ??
+            CustomExpenseCategory(
+              id: existing.customCategoryId!,
+              name: existing.categoryLabel,
+              iconKey:
+                  existing.customCategoryIconKey ??
+                  CustomExpenseCategory.defaultIconKey,
+              colorKey: existing.customCategoryColorKey,
+            );
+      }
+    } else if (defaults.defaultCustomCategoryId != null) {
+      CustomExpenseCategory? matched;
+      for (final item in defaults.customCategories) {
+        if (item.id == defaults.defaultCustomCategoryId) {
+          matched = item;
+          break;
+        }
+      }
+      if (matched != null) {
+        _category = ExpenseCategory.other;
+        _selectedCustomCategory = matched;
+      } else {
+        _category = defaults.defaultCategory ?? ExpenseCategory.food;
+      }
+    } else {
+      _category = defaults.defaultCategory ?? ExpenseCategory.food;
+    }
     _selectedDate = existing?.date ?? DateTime.now();
     // A forma de pagamento padrão é pessoal; formas de grupo têm outros ids.
     _selectedPaymentMethodId =
@@ -220,6 +262,16 @@ class _ExpenseFormScreenState extends ConsumerState<ExpenseFormScreen> {
       _showError('Erro ao anexar nota fiscal: $e');
     } finally {
       if (mounted) setState(() => _isProcessingReceipt = false);
+    }
+  }
+
+  Future<void> _quickAddCategory() async {
+    final created = await showCustomCategoryFormSheet(context);
+    if (created != null && mounted) {
+      setState(() {
+        _category = ExpenseCategory.other;
+        _selectedCustomCategory = created;
+      });
     }
   }
 
@@ -433,6 +485,10 @@ class _ExpenseFormScreenState extends ConsumerState<ExpenseFormScreen> {
             ownerId: ownerId,
             title: _titleController.text.trim(),
             category: _category,
+            customCategoryId: _selectedCustomCategory?.id,
+            customCategoryName: _selectedCustomCategory?.name,
+            customCategoryIconKey: _selectedCustomCategory?.iconKey,
+            customCategoryColorKey: _selectedCustomCategory?.colorKey,
             totalAmountInCents: item.amountInCents,
             date: item.dueDate,
             paidByUserId: _isGroup ? _paidByUserId : currentUser.uid,
@@ -512,6 +568,10 @@ class _ExpenseFormScreenState extends ConsumerState<ExpenseFormScreen> {
       ownerId: ownerId,
       title: _titleController.text.trim(),
       category: _category,
+      customCategoryId: _selectedCustomCategory?.id,
+      customCategoryName: _selectedCustomCategory?.name,
+      customCategoryIconKey: _selectedCustomCategory?.iconKey,
+      customCategoryColorKey: _selectedCustomCategory?.colorKey,
       totalAmountInCents: totalCents,
       date: _selectedDate,
       paidByUserId: _isGroup ? _paidByUserId : currentUser.uid,
@@ -582,6 +642,14 @@ class _ExpenseFormScreenState extends ConsumerState<ExpenseFormScreen> {
         paymentMethods.any((m) => m.id == _selectedPaymentMethodId)
         ? _selectedPaymentMethodId
         : null;
+
+    final baseCategoryOptions = ref.watch(expenseCategoryOptionsProvider);
+    final categoryOptions = <ExpenseCategoryOption>[
+      ...baseCategoryOptions,
+      if (_selectedCustomCategory != null &&
+          !baseCategoryOptions.any((o) => o.key == _selectedCustomCategory!.id))
+        ExpenseCategoryOption.custom(_selectedCustomCategory!),
+    ];
 
     return Scaffold(
       appBar: AppBar(
@@ -705,29 +773,67 @@ class _ExpenseFormScreenState extends ConsumerState<ExpenseFormScreen> {
               ],
             ),
             const SizedBox(height: 16),
-            DropdownButtonFormField<ExpenseCategory>(
-              initialValue: _category,
-              decoration: const InputDecoration(
-                labelText: 'Categoria',
-                prefixIcon: Icon(Icons.category_outlined),
-              ),
-              items: ExpenseCategory.values
-                  .map(
-                    (cat) => DropdownMenuItem(
-                      value: cat,
-                      child: Row(
-                        children: [
-                          Icon(cat.icon, size: 18),
-                          const SizedBox(width: 10),
-                          Text(cat.label),
-                        ],
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Expanded(
+                  child: DropdownButtonFormField<String>(
+                    key: ValueKey(
+                      'cat_${categoryOptions.length}_$_selectedCategoryKey',
+                    ),
+                    isExpanded: true,
+                    initialValue: _selectedCategoryKey,
+                    decoration: const InputDecoration(
+                      labelText: 'Categoria',
+                      prefixIcon: Icon(Icons.category_outlined),
+                    ),
+                    items: categoryOptions
+                        .map(
+                          (option) => DropdownMenuItem<String>(
+                            value: option.key,
+                            child: Row(
+                              children: [
+                                Icon(option.icon, size: 18),
+                                const SizedBox(width: 10),
+                                Expanded(
+                                  child: Text(
+                                    option.label,
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        )
+                        .toList(),
+                    onChanged: (value) {
+                      if (value == null) return;
+                      final selected = categoryOptions.firstWhere(
+                        (o) => o.key == value,
+                      );
+                      setState(() {
+                        _category = selected.builtInCategory;
+                        _selectedCustomCategory = selected.customCategory;
+                      });
+                    },
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Padding(
+                  padding: const EdgeInsets.only(top: 4),
+                  child: OutlinedButton.icon(
+                    onPressed: _quickAddCategory,
+                    style: OutlinedButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 14,
                       ),
                     ),
-                  )
-                  .toList(),
-              onChanged: (value) {
-                if (value != null) setState(() => _category = value);
-              },
+                    icon: const Icon(Icons.add, size: 18),
+                    label: const Text('Nova'),
+                  ),
+                ),
+              ],
             ),
             if (_isGroup) ...[
               const SizedBox(height: 20),
