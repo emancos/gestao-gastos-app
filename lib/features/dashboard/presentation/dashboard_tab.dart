@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../../core/utils/dashboard_calculator.dart';
 import 'dashboard_providers.dart';
+import 'widgets/dashboard_chart_detail_sheets.dart';
 import 'widgets/dashboard_charts.dart';
 import 'widgets/dashboard_debt_cards.dart';
 import 'widgets/dashboard_overview_cards.dart';
@@ -64,6 +65,12 @@ class _DashboardContent extends ConsumerWidget {
             _ChartCard(
               icon: Icons.donut_large_rounded,
               title: 'Gastos por Categoria',
+              onExpand: summary.categoryTotals.isEmpty
+                  ? null
+                  : () => showCategoryChartDetailSheet(
+                      context,
+                      summary: summary,
+                    ),
               child: summary.categoryTotals.isEmpty
                   ? const _EmptyChartMessage(
                       'Nenhuma despesa categorizada neste mês.',
@@ -77,6 +84,15 @@ class _DashboardContent extends ConsumerWidget {
             _ChartCard(
               icon: Icons.bar_chart_rounded,
               title: 'Previsão dos Próximos Meses',
+              onExpand: summary.monthlyForecast.isEmpty
+                  ? null
+                  : () => showForecastChartDetailSheet(
+                      context,
+                      summary: summary,
+                      onSelectMonth: (year, month) => ref
+                          .read(selectedDashboardMonthProvider.notifier)
+                          .selectMonth(year, month),
+                    ),
               child: MonthlyForecastBarChart(
                 points: summary.monthlyForecast,
                 selectedYear: summary.year,
@@ -185,38 +201,59 @@ class _ChartCard extends StatelessWidget {
     required this.icon,
     required this.title,
     required this.child,
+    this.onExpand,
   });
 
   final IconData icon;
   final String title;
   final Widget child;
+  final VoidCallback? onExpand;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Row(
-              children: [
-                Icon(icon, color: theme.colorScheme.primary),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    title,
-                    style: theme.textTheme.titleMedium?.copyWith(
-                      fontWeight: FontWeight.bold,
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: onExpand,
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                children: [
+                  Icon(icon, color: theme.colorScheme.primary),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.titleMedium?.copyWith(
+                        fontWeight: FontWeight.bold,
+                      ),
                     ),
                   ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 12),
-            child,
-          ],
+                  if (onExpand != null) ...[
+                    const SizedBox(width: 8),
+                    IconButton(
+                      tooltip: 'Expandir detalhes',
+                      visualDensity: VisualDensity.compact,
+                      onPressed: onExpand,
+                      icon: Icon(
+                        Icons.open_in_full_rounded,
+                        size: 18,
+                        color: theme.colorScheme.primary,
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+              const SizedBox(height: 12),
+              child,
+            ],
+          ),
         ),
       ),
     );

@@ -10,6 +10,7 @@ import '../../../finance/presentation/extra_incomes_screen.dart';
 import '../../../finance/presentation/fixed_expenses_screen.dart';
 import '../../../settings/presentation/settings_providers.dart';
 import '../dashboard_providers.dart';
+import 'dashboard_chart_detail_sheets.dart';
 import 'dashboard_charts.dart';
 
 const List<String> _ptBrMonthFull = [
@@ -470,25 +471,39 @@ class DashboardCompositionCard extends StatelessWidget {
     final brightness = theme.brightness;
 
     return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Row(
-              children: [
-                Icon(Icons.pie_chart_rounded, color: theme.colorScheme.primary),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    'Resumo do Mês',
-                    style: theme.textTheme.titleMedium?.copyWith(
-                      fontWeight: FontWeight.bold,
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: () => showCompositionDetailSheet(context, summary: summary),
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                children: [
+                  Icon(Icons.pie_chart_rounded, color: theme.colorScheme.primary),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      'Resumo do Mês',
+                      style: theme.textTheme.titleMedium?.copyWith(
+                        fontWeight: FontWeight.bold,
+                      ),
                     ),
                   ),
-                ),
-              ],
-            ),
+                  IconButton(
+                    tooltip: 'Expandir detalhes',
+                    visualDensity: VisualDensity.compact,
+                    onPressed: () =>
+                        showCompositionDetailSheet(context, summary: summary),
+                    icon: Icon(
+                      Icons.open_in_full_rounded,
+                      size: 18,
+                      color: theme.colorScheme.primary,
+                    ),
+                  ),
+                ],
+              ),
             const SizedBox(height: 4),
             Text(
               CurrencyUtils.formatCents(summary.totalMonthlyDueInCents),
@@ -535,6 +550,7 @@ class DashboardCompositionCard extends StatelessWidget {
               valueInCents: summary.fixedTotalInCents,
             ),
           ],
+        ),
         ),
       ),
     );
