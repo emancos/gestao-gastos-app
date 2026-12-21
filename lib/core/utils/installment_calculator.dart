@@ -49,18 +49,26 @@ class InstallmentCalculator {
     );
   }
 
-  /// Gera [installmentCount] parcelas mensais a partir dos [totalSplits] já validados.
+  /// Calcula o valor total da compra a partir do valor de uma parcela.
+  static int totalFromInstallmentAmount({
+    required int installmentAmountInCents,
+    required int installmentCount,
+  }) {
+    if (installmentAmountInCents <= 0 || installmentCount <= 0) return 0;
+    return installmentAmountInCents * installmentCount;
+  }
+
+  /// Gera as parcelas mensais a partir dos [totalSplits] já validados.
   ///
-  /// Garantias matemáticas:
-  /// 1. A soma das parcelas de cada membro é 100% igual ao valor total dele em [totalSplits];
-  /// 2. O valor total de cada parcela é igual à soma dos `splits` daquela parcela;
-  /// 3. Os centavos excedentes são distribuídos em rodízio contínuo, mantendo todas as
-  ///    parcelas equilibradas (diferença máxima de 1 centavo) e a soma geral exata.
+  /// Quando [paidInstallmentsCount] > 0 (parcelamento retroativo), gera apenas
+  /// as parcelas restantes (`paidInstallmentsCount + 1` até `installmentCount`),
+  /// vencendo a partir de [firstDate].
   static List<InstallmentPlanItem> generatePlan({
     required int totalAmountInCents,
     required int installmentCount,
     required DateTime firstDate,
     required Map<String, int> totalSplits,
+    int paidInstallmentsCount = 0,
   }) {
     if (totalAmountInCents <= 0) {
       throw const InstallmentValidationException(
@@ -71,6 +79,12 @@ class InstallmentCalculator {
         installmentCount > maxInstallments) {
       throw const InstallmentValidationException(
         'O número de parcelas deve estar entre 2 e 48.',
+      );
+    }
+    if (paidInstallmentsCount < 0 ||
+        paidInstallmentsCount >= installmentCount) {
+      throw const InstallmentValidationException(
+        'As parcelas já pagas devem ser menores que o total de parcelas.',
       );
     }
     if (totalSplits.isEmpty) {
@@ -116,7 +130,9 @@ class InstallmentCalculator {
       }
     }
 
-    return List<InstallmentPlanItem>.generate(installmentCount, (index) {
+    final remainingCount = installmentCount - paidInstallmentsCount;
+    return List<InstallmentPlanItem>.generate(remainingCount, (offset) {
+      final index = paidInstallmentsCount + offset;
       final splits = perInstallmentSplits[index];
       final installmentTotalCents = splits.values.fold<int>(
         0,
@@ -126,10 +142,93 @@ class InstallmentCalculator {
       return InstallmentPlanItem(
         installmentNumber: index + 1,
         installmentTotal: installmentCount,
-        dueDate: addMonthsClamped(firstDate, index),
+        dueDate: addMonthsClamped(firstDate, offset),
         amountInCents: installmentTotalCents,
         splits: splits,
       );
     });
+  }
+}
+
+/// Avaliador seguro de expressões matemáticas simples (+, -, *, x, /) com
+/// suporte a vírgula ou ponto decimal para a calculadora do input de valor.
+class AmountExpressionEvaluator {
+  AmountExpressionEvaluator._();
+
+  /// Retorna o resultado em centavos (arredondado) ou `null` se a expressão
+  /// for inválida ou resultar em valor <= 0.
+  static int? evaluateToCents(String rawExpression) {
+    final cleaned = rawExpression
+        .replaceAll('R\$', '')
+        .replaceAll(' ', '')
+        .replaceAll('×', '*')
+        .replaceAll('x', '*')
+        .replaceAll('X', '*')
+        .replaceAll('÷', '/')
+        .replaceAll(',', '.');
+
+    if (cleaned.isEmpty) return null;
+
+    // Tokeniza números e operadores (+, -, *, /).
+    final tokens = <String>[];
+    final buffer = StringBuffer();
+    for (var i = 0; i < cleaned.length; i++) {
+      final ch = cleaned[i];
+      if ((ch.codeUnitAt(0) >= 48 && ch.codeUnitAt(0) <= 57) || ch == '.') {
+        buffer.write(ch);
+      } else if (ch == '+' || ch == '-' || ch == '*' || ch == '/') {
+        if (buffer.isEmpty) {
+          // Permite sinal unário no início (ex: "-10+50").
+          if (ch == '-' && tokens.isEmpty) {
+            buffer.write(ch);
+            continue;
+          }
+          return null;
+        }
+        tokens.add(buffer.toString());
+        buffer.clear();
+        tokens.add(ch);
+      } else {
+        return null;
+      }
+    }
+    if (buffer.isEmpty) return null;
+    tokens.add(buffer.toString());
+
+    // 1ª passagem: resolve multiplicações e divisões da esquerda para a direita.
+    final addSubTokens = <Object>[];
+    double? current = double.tryParse(tokens[0]);
+    if (current == null || current.isNaN || current.isInfinite) return null;
+
+    var i = 1;
+    while (i < tokens.length) {
+      final op = tokens[i];
+      final next = double.tryParse(tokens[i + 1]);
+      if (next == null || next.isNaN || next.isInfinite) return null;
+
+      if (op == '*') {
+        current = current! * next;
+      } else if (op == '/') {
+        if (next == 0) return null;
+        current = current! / next;
+      } else {
+        addSubTokens.add(current!);
+        addSubTokens.add(op);
+        current = next;
+      }
+      i += 2;
+    }
+    addSubTokens.add(current!);
+
+    // 2ª passagem: resolve somas e subtrações.
+    var result = addSubTokens[0] as double;
+    for (var j = 1; j < addSubTokens.length; j += 2) {
+      final op = addSubTokens[j] as String;
+      final rhs = addSubTokens[j + 1] as double;
+      result = op == '+' ? result + rhs : result - rhs;
+    }
+
+    if (result.isNaN || result.isInfinite || result <= 0) return null;
+    return (result * 100).round();
   }
 }
