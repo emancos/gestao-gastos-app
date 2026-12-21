@@ -55,7 +55,9 @@ service cloud.firestore {
                .hasOnly(['memberIds', 'members', 'updatedAt'])
           && newData.members.diff(oldData.members).affectedKeys()
                .hasOnly([request.auth.uid])
-          && newData.members[request.auth.uid].id == request.auth.uid;
+          && newData.members[request.auth.uid] is map
+          && newData.members[request.auth.uid].name is string
+          && newData.members[request.auth.uid].isGuest == false;
       }
 
       // Edição por quem já é membro (nome, descrição, convidados).
@@ -74,12 +76,11 @@ service cloud.firestore {
       // Listagem:
       //  - membros: consulta `memberIds array-contains uid` (aba Grupos);
       //  - qualquer usuário logado: apenas com limit(1), usado em
-      //    joinGroupByCode (consulta por inviteCode). Limitação conhecida:
-      //    o inviteCode (6 caracteres) é o único segredo; para endurecer,
-      //    migrar para uma coleção `group_invites/{code}` (get direto).
-      allow list: if isSignedIn()
-        && (request.auth.uid in resource.data.memberIds
-            || request.query.limit <= 1);
+      //    joinGroupByCode (consulta por inviteCode). Separado em duas regras
+      //    para o analisador de queries do Firestore não rejeitar a busca por
+      //    inviteCode nem falhar quando limit não é informado.
+      allow list: if isSignedIn() && request.auth.uid in resource.data.memberIds;
+      allow list: if isSignedIn() && request.query.limit <= 1;
 
       // Criação: o criador é o único em memberIds; em members ele deve existir
       // (convidados "guest_*" iniciais também são gravados aqui).
