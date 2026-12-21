@@ -121,8 +121,8 @@ class LocationService {
     try {
       position = await Geolocator.getCurrentPosition(
         locationSettings: const LocationSettings(
-          accuracy: LocationAccuracy.high,
-          timeLimit: Duration(seconds: 12),
+          accuracy: LocationAccuracy.best,
+          timeLimit: Duration(seconds: 15),
         ),
       );
     } on TimeoutException {
@@ -192,10 +192,13 @@ class LocationService {
         biasLatitude: biasLatitude,
         biasLongitude: biasLongitude,
       );
-      if (customResults != null) return customResults;
+      if (customResults != null && customResults.isNotEmpty) {
+        return customResults;
+      }
     }
 
-    // 2. Fallback automático: OpenStreetMap Nominatim público
+    // 2. Fallback automático: OpenStreetMap Nominatim público (quando a Geo API
+    //    está fora do ar ou não encontrou o endereço pesquisado)
     return _searchViaNominatim(trimmed);
   }
 

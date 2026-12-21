@@ -206,7 +206,9 @@ async def _search_photon(
     lon: float | None,
 ) -> list[dict[str, Any]]:
     assert http_client is not None
-    params: dict[str, Any] = {"q": q, "limit": limit, "lang": "pt"}
+    # Não enviar lang=pt: extratos GraphHopper do Photon 1.3 indexam 'default'
+    # (nomes locais em português no Brasil), 'en', 'de' e 'fr'; lang=pt dá HTTP 400.
+    params: dict[str, Any] = {"q": q, "limit": limit}
     if lat is not None and lon is not None:
         params["lat"] = lat
         params["lon"] = lon
@@ -337,7 +339,7 @@ async def reverse(
     async def _photon_reverse():
         try:
             r = await http_client.get(
-                f"{PHOTON_URL}/reverse", params={"lat": lat, "lon": lon, "lang": "pt"}
+                f"{PHOTON_URL}/reverse", params={"lat": lat, "lon": lon}
             )
             if r.status_code == 200:
                 feats = r.json().get("features", [])
@@ -348,6 +350,8 @@ async def reverse(
 
     async def _nearest_overture():
         async with db_pool.acquire() as conn:
+            # Raio restrito (15m) para só identificar loja quando o usuário está
+            # dentro do estabelecimento, sem confundir com lojas em avenidas vizinhas.
             return await conn.fetchrow(
                 """
                 SELECT name, address, locality, region, postcode
@@ -355,7 +359,7 @@ async def reverse(
                 WHERE ST_DWithin(
                   geom,
                   ST_SetSRID(ST_MakePoint($2, $1), 4326)::geography,
-                  35
+                  15
                 )
                 ORDER BY ST_Distance(
                   geom,
@@ -372,12 +376,21 @@ async def reverse(
     )
 
     props = (photon_feat or {}).get("properties") or {}
+    raw_overture_region = (
+        (nearest_place["region"] or "").strip() if nearest_place else ""
+    )
+    clean_overture_state = (
+        raw_overture_region[3:]
+        if raw_overture_region.upper().startswith("BR-")
+        else raw_overture_region
+    ) or None
+
     address = {
         "road": props.get("street") or (nearest_place["address"] if nearest_place else None),
         "house_number": props.get("housenumber"),
         "suburb": props.get("district") or props.get("locality"),
-        "city": props.get("city") or (nearest_place["locality"] if nearest_place else None),
-        "state": props.get("state") or (nearest_place["region"] if nearest_place else None),
+        "city": props.get("city") or props.get("county") or (nearest_place["locality"] if nearest_place else None),
+        "state": props.get("state") or clean_overture_state,
         "postcode": props.get("postcode") or (nearest_place["postcode"] if nearest_place else None),
     }
 
