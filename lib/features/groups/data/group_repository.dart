@@ -138,6 +138,12 @@ class GroupRepository {
     }
 
     final doc = query.docs.first;
+    final existingMemberIds =
+        (doc.data()['memberIds'] as List<dynamic>?) ?? const [];
+    if (existingMemberIds.contains(userId)) {
+      return doc.id;
+    }
+
     final member = GroupMember(id: userId, name: userName, email: userEmail);
 
     await doc.reference.update({
