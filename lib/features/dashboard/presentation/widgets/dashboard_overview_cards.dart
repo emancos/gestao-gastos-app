@@ -8,7 +8,6 @@ import '../../../../core/utils/dashboard_calculator.dart';
 import '../../../../core/utils/financial_period.dart';
 import '../../../finance/presentation/extra_incomes_screen.dart';
 import '../../../finance/presentation/fixed_expenses_screen.dart';
-import '../../../settings/presentation/local_settings_providers.dart';
 import '../../../settings/presentation/settings_providers.dart';
 import '../dashboard_providers.dart';
 import 'dashboard_charts.dart';
@@ -38,14 +37,13 @@ class DashboardMonthSelector extends ConsumerWidget {
     final selected = ref.watch(selectedDashboardMonthProvider);
     final isCurrent = ref.watch(isViewingCurrentMonthProvider);
     final notifier = ref.read(selectedDashboardMonthProvider.notifier);
-    final hideValues = ref.watch(hideValuesProvider);
     final startDay = ref.watch(
       appSettingsProvider.select((s) => s.financialMonthStartDay),
     );
 
     return Card(
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
         child: Row(
           children: [
             IconButton(
@@ -59,6 +57,8 @@ class DashboardMonthSelector extends ConsumerWidget {
                 children: [
                   Text(
                     _ptBrMonthFull[selected.month - 1],
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
                     style: theme.textTheme.titleMedium?.copyWith(
                       fontWeight: FontWeight.bold,
                     ),
@@ -67,6 +67,8 @@ class DashboardMonthSelector extends ConsumerWidget {
                     startDay == 1
                         ? '${selected.year}'
                         : '${selected.year} · ${FinancialPeriod.rangeLabel(selected.year, selected.month, startDay)}',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
                     style: theme.textTheme.bodySmall?.copyWith(
                       color: theme.colorScheme.onSurfaceVariant,
                     ),
@@ -77,23 +79,17 @@ class DashboardMonthSelector extends ConsumerWidget {
             if (!isCurrent)
               TextButton.icon(
                 onPressed: notifier.goToCurrentMonth,
-                icon: const Icon(Icons.today_rounded, size: 18),
+                style: TextButton.styleFrom(
+                  visualDensity: VisualDensity.compact,
+                  padding: const EdgeInsets.symmetric(horizontal: 8),
+                ),
+                icon: const Icon(Icons.today_rounded, size: 16),
                 label: const Text('Hoje'),
               ),
             IconButton(
               tooltip: 'Próximo mês',
               onPressed: notifier.nextMonth,
               icon: const Icon(Icons.chevron_right_rounded),
-            ),
-            IconButton(
-              tooltip: hideValues ? 'Mostrar valores' : 'Ocultar valores',
-              onPressed: () =>
-                  ref.read(localSettingsProvider.notifier).toggleHideValues(),
-              icon: Icon(
-                hideValues
-                    ? Icons.visibility_off_outlined
-                    : Icons.visibility_outlined,
-              ),
             ),
           ],
         ),
@@ -102,7 +98,7 @@ class DashboardMonthSelector extends ConsumerWidget {
   }
 }
 
-/// Card de Renda & Comprometimento do mês (salário + saldo extra).
+/// Card Hero de Renda & Comprometimento do mês (salário + saldo extra).
 class DashboardSalaryCard extends ConsumerWidget {
   const DashboardSalaryCard({super.key, required this.summary});
 
@@ -112,9 +108,6 @@ class DashboardSalaryCard extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
     final alertRatio = ref.watch(appSettingsProvider).commitmentAlertRatio;
-    final colors = theme.extension<FinancialColors>();
-    final positive = colors?.positive ?? Colors.green;
-    final negative = colors?.negative ?? Colors.red;
 
     final salary = summary.monthlySalaryInCents;
     final extra = summary.extraIncomeInCents;
@@ -123,182 +116,341 @@ class DashboardSalaryCard extends ConsumerWidget {
     final ratio = summary.salaryCommittedRatio;
     final remaining = summary.salaryRemainingInCents;
     final overspent = remaining != null && remaining < 0;
-    final statusColor = overspent
-        ? negative
-        : (ratio != null && ratio >= alertRatio)
-        ? theme.colorScheme.tertiary
-        : positive;
+    final goalGap = summary.savingsGoalGapInCents;
+    final goalMet = goalGap != null && goalGap >= 0;
 
-    return Card(
+    final barColor = overspent
+        ? const Color(0xFFF87171)
+        : (ratio != null && ratio >= alertRatio)
+        ? const Color(0xFFFBBF24)
+        : const Color(0xFF34D399);
+
+    return Container(
+      decoration: BoxDecoration(
+        gradient: AppTheme.heroGradient(theme.brightness),
+        borderRadius: BorderRadius.circular(24),
+        boxShadow: [
+          BoxShadow(
+            color: const Color(0xFF1D4ED8).withValues(
+              alpha: theme.brightness == Brightness.dark ? 0.28 : 0.22,
+            ),
+            blurRadius: 20,
+            offset: const Offset(0, 10),
+          ),
+        ],
+      ),
       child: Padding(
-        padding: const EdgeInsets.all(16),
+        padding: const EdgeInsets.all(20),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Row(
               children: [
-                Icon(
-                  Icons.account_balance_wallet_rounded,
-                  color: theme.colorScheme.primary,
-                ),
-                const SizedBox(width: 8),
                 Expanded(
                   child: Text(
-                    'Renda & Comprometimento',
-                    style: theme.textTheme.titleMedium?.copyWith(
-                      fontWeight: FontWeight.bold,
+                    !hasIncome
+                        ? 'Renda & Comprometimento'
+                        : overspent
+                        ? 'Faltam no mês'
+                        : 'Sobra estimada do mês',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.labelLarge?.copyWith(
+                      color: Colors.white.withValues(alpha: 0.85),
+                      fontWeight: FontWeight.w500,
                     ),
                   ),
                 ),
+                if (goalGap != null) ...[
+                  const SizedBox(width: 8),
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 9,
+                      vertical: 4,
+                    ),
+                    decoration: BoxDecoration(
+                      color:
+                          (goalMet
+                                  ? const Color(0xFF34D399)
+                                  : const Color(0xFFFBBF24))
+                              .withValues(alpha: 0.2),
+                      borderRadius: BorderRadius.circular(20),
+                      border: Border.all(
+                        color:
+                            (goalMet
+                                    ? const Color(0xFF34D399)
+                                    : const Color(0xFFFBBF24))
+                                .withValues(alpha: 0.45),
+                      ),
+                    ),
+                    child: Text(
+                      goalMet ? 'Meta atingida ✓' : 'Abaixo da meta',
+                      style: theme.textTheme.labelSmall?.copyWith(
+                        color: Colors.white,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+                ],
                 IconButton(
                   tooltip: salary == null
                       ? 'Informar salário'
                       : 'Editar salário',
+                  visualDensity: VisualDensity.compact,
                   onPressed: () => showSalaryEditDialog(
                     context,
                     ref,
                     currentSalaryInCents: salary,
                   ),
                   icon: Icon(
-                    salary == null ? Icons.add_rounded : Icons.edit_rounded,
+                    salary == null ? Icons.add_rounded : Icons.edit_outlined,
+                    color: Colors.white,
+                    size: 20,
                   ),
                 ),
               ],
             ),
-            const SizedBox(height: 8),
             if (!hasIncome) ...[
+              const SizedBox(height: 8),
               Text(
                 'Informe seu salário mensal ou lance um saldo extra para '
                 'acompanhar quanto da renda está comprometida e quanto sobra '
                 'no mês.',
                 style: theme.textTheme.bodyMedium?.copyWith(
-                  color: theme.colorScheme.onSurfaceVariant,
+                  color: Colors.white.withValues(alpha: 0.85),
                 ),
               ),
-              const SizedBox(height: 12),
-              FilledButton.tonalIcon(
-                onPressed: () => showSalaryEditDialog(context, ref),
-                icon: const Icon(Icons.payments_rounded),
-                label: const Text('Informar salário'),
+              const SizedBox(height: 14),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  FilledButton.icon(
+                    style: FilledButton.styleFrom(
+                      backgroundColor: Colors.white,
+                      foregroundColor: const Color(0xFF1E3A8A),
+                    ),
+                    onPressed: () => showSalaryEditDialog(context, ref),
+                    icon: const Icon(Icons.payments_rounded, size: 18),
+                    label: const Text('Informar salário'),
+                  ),
+                  OutlinedButton.icon(
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: Colors.white,
+                      side: BorderSide(
+                        color: Colors.white.withValues(alpha: 0.4),
+                      ),
+                    ),
+                    onPressed: () => showExtraIncomeFormSheet(
+                      context,
+                      year: summary.year,
+                      month: summary.month,
+                    ),
+                    icon: const Icon(Icons.add_circle_outline_rounded, size: 18),
+                    label: const Text('Saldo extra'),
+                  ),
+                ],
               ),
             ] else ...[
-              if (salary != null)
-                _InfoRow(
-                  label: 'Salário mensal',
-                  value: CurrencyUtils.formatCents(salary),
-                ),
-              if (extra > 0) ...[
-                if (salary != null) const SizedBox(height: 6),
-                _InfoRow(
-                  label: 'Saldo extra no mês (${summary.extraIncomesCount})',
-                  value: '+ ${CurrencyUtils.formatCents(extra)}',
-                  valueColor: positive,
-                ),
-              ],
-              if (salary != null && extra > 0) ...[
-                const SizedBox(height: 6),
-                _InfoRow(
-                  label: 'Renda total do mês',
-                  value: CurrencyUtils.formatCents(totalIncome),
-                  emphasize: true,
-                ),
-              ],
-              const SizedBox(height: 6),
-              _InfoRow(
-                label: 'Total a pagar no mês',
-                value: CurrencyUtils.formatCents(
-                  summary.totalMonthlyDueInCents,
+              const SizedBox(height: 4),
+              Align(
+                alignment: Alignment.centerLeft,
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: Alignment.centerLeft,
+                  child: Text(
+                    overspent
+                        ? '- ${CurrencyUtils.formatCents((remaining).abs())}'
+                        : CurrencyUtils.formatCents(remaining ?? 0),
+                    maxLines: 1,
+                    style: theme.textTheme.headlineLarge?.copyWith(
+                      color: Colors.white,
+                      fontWeight: FontWeight.w800,
+                      letterSpacing: -0.8,
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
+                  ),
                 ),
               ),
-              const SizedBox(height: 12),
               if (ratio != null) ...[
-                ClipRRect(
-                  borderRadius: BorderRadius.circular(8),
-                  child: LinearProgressIndicator(
-                    value: ratio.clamp(0.0, 1.0),
-                    minHeight: 10,
-                    color: statusColor,
-                    backgroundColor: theme.colorScheme.surfaceContainerHighest,
-                  ),
-                ),
-                const SizedBox(height: 6),
-                Text(
-                  '${(ratio * 100).toStringAsFixed(0)}% da renda comprometida',
-                  style: theme.textTheme.bodySmall?.copyWith(
-                    color: statusColor,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-              ],
-              const SizedBox(height: 12),
-              Container(
-                padding: const EdgeInsets.all(12),
-                decoration: BoxDecoration(
-                  color: statusColor.withValues(alpha: 0.12),
-                  borderRadius: BorderRadius.circular(12),
-                ),
-                child: Row(
+                const SizedBox(height: 14),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    Icon(
-                      overspent
-                          ? Icons.warning_amber_rounded
-                          : Icons.savings_rounded,
-                      color: statusColor,
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: Text(
-                        overspent ? 'Faltam no mês' : 'Sobra no mês',
-                        style: theme.textTheme.bodyMedium,
+                    Text(
+                      'Renda comprometida',
+                      style: theme.textTheme.labelSmall?.copyWith(
+                        color: Colors.white.withValues(alpha: 0.82),
                       ),
                     ),
                     Text(
-                      CurrencyUtils.formatCents((remaining ?? 0).abs()),
-                      style: theme.textTheme.titleMedium?.copyWith(
-                        color: statusColor,
-                        fontWeight: FontWeight.bold,
+                      '${(ratio * 100).toStringAsFixed(0)}%',
+                      style: theme.textTheme.labelSmall?.copyWith(
+                        color: Colors.white,
+                        fontWeight: FontWeight.w700,
+                        fontFeatures: const [FontFeature.tabularFigures()],
                       ),
                     ),
                   ],
                 ),
-              ),
-              if (summary.savingsGoalGapInCents != null) ...[
-                const SizedBox(height: 8),
-                _SavingsGoalRow(summary: summary),
-              ],
-            ],
-            const SizedBox(height: 8),
-            Wrap(
-              alignment: WrapAlignment.end,
-              spacing: 4,
-              children: [
-                TextButton.icon(
-                  onPressed: () => showExtraIncomeFormSheet(
-                    context,
-                    year: summary.year,
-                    month: summary.month,
+                const SizedBox(height: 6),
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(8),
+                  child: LinearProgressIndicator(
+                    value: ratio.clamp(0.0, 1.0),
+                    minHeight: 8,
+                    color: barColor,
+                    backgroundColor: Colors.white.withValues(alpha: 0.18),
                   ),
-                  icon: const Icon(Icons.add_circle_outline_rounded, size: 18),
-                  label: const Text('Adicionar saldo extra'),
                 ),
-                if (summary.extraIncomesCount > 0)
-                  TextButton.icon(
-                    onPressed: () => context.push(
-                      '/extra-incomes',
-                      extra: DateTime(summary.year, summary.month),
+              ],
+              const SizedBox(height: 14),
+              Row(
+                children: [
+                  Expanded(
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 10,
+                      ),
+                      decoration: BoxDecoration(
+                        color: Colors.white.withValues(alpha: 0.12),
+                        borderRadius: BorderRadius.circular(14),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            extra > 0
+                                ? 'Receitas (+${summary.extraIncomesCount})'
+                                : 'Receitas',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: theme.textTheme.labelSmall?.copyWith(
+                              color: Colors.white.withValues(alpha: 0.8),
+                            ),
+                          ),
+                          const SizedBox(height: 2),
+                          FittedBox(
+                            fit: BoxFit.scaleDown,
+                            alignment: Alignment.centerLeft,
+                            child: Text(
+                              CurrencyUtils.formatCents(totalIncome),
+                              maxLines: 1,
+                              style: theme.textTheme.titleSmall?.copyWith(
+                                color: Colors.white,
+                                fontWeight: FontWeight.w700,
+                                fontFeatures: const [
+                                  FontFeature.tabularFigures(),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
-                    icon: const Icon(Icons.list_alt_rounded, size: 18),
-                    label: Text('Ver entradas (${summary.extraIncomesCount})'),
                   ),
-                TextButton.icon(
-                  onPressed: () => context.push('/fixed-expenses'),
-                  icon: const Icon(Icons.repeat_rounded, size: 18),
-                  label: Text(
-                    'Gastos fixos (${summary.activeFixedCount} ativos)',
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 10,
+                      ),
+                      decoration: BoxDecoration(
+                        color: Colors.white.withValues(alpha: 0.12),
+                        borderRadius: BorderRadius.circular(14),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'Total a pagar',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: theme.textTheme.labelSmall?.copyWith(
+                              color: Colors.white.withValues(alpha: 0.8),
+                            ),
+                          ),
+                          const SizedBox(height: 2),
+                          FittedBox(
+                            fit: BoxFit.scaleDown,
+                            alignment: Alignment.centerLeft,
+                            child: Text(
+                              CurrencyUtils.formatCents(
+                                summary.totalMonthlyDueInCents,
+                              ),
+                              maxLines: 1,
+                              style: theme.textTheme.titleSmall?.copyWith(
+                                color: Colors.white,
+                                fontWeight: FontWeight.w700,
+                                fontFeatures: const [
+                                  FontFeature.tabularFigures(),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              if (goalGap != null) ...[
+                const SizedBox(height: 10),
+                Text(
+                  goalMet
+                      ? 'Meta de ${CurrencyUtils.formatCents(summary.monthlySavingsGoalInCents!)} atingida (+${CurrencyUtils.formatCents(goalGap)} além da meta)'
+                      : 'Faltam ${CurrencyUtils.formatCents(goalGap.abs())} para a meta de ${CurrencyUtils.formatCents(summary.monthlySavingsGoalInCents!)}',
+                  style: theme.textTheme.labelSmall?.copyWith(
+                    color: Colors.white.withValues(alpha: 0.86),
                   ),
                 ),
               ],
-            ),
+              const SizedBox(height: 10),
+              Wrap(
+                spacing: 8,
+                runSpacing: 6,
+                children: [
+                  TextButton.icon(
+                    style: TextButton.styleFrom(
+                      foregroundColor: Colors.white,
+                      backgroundColor: Colors.white.withValues(alpha: 0.12),
+                      visualDensity: VisualDensity.compact,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 6,
+                      ),
+                    ),
+                    onPressed: () => showExtraIncomeFormSheet(
+                      context,
+                      year: summary.year,
+                      month: summary.month,
+                    ),
+                    icon: const Icon(Icons.add_circle_outline_rounded, size: 16),
+                    label: const Text('Saldo extra'),
+                  ),
+                  if (summary.extraIncomesCount > 0)
+                    TextButton.icon(
+                      style: TextButton.styleFrom(
+                        foregroundColor: Colors.white,
+                        backgroundColor: Colors.white.withValues(alpha: 0.12),
+                        visualDensity: VisualDensity.compact,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 6,
+                        ),
+                      ),
+                      onPressed: () => context.push(
+                        '/extra-incomes',
+                        extra: DateTime(summary.year, summary.month),
+                      ),
+                      icon: const Icon(Icons.list_alt_rounded, size: 16),
+                      label: Text('Entradas (${summary.extraIncomesCount})'),
+                    ),
+                ],
+              ),
+            ],
           ],
         ),
       ),
@@ -385,91 +537,6 @@ class DashboardCompositionCard extends StatelessWidget {
           ],
         ),
       ),
-    );
-  }
-}
-
-/// Situação da meta de economia mensal: atingida ou quanto falta.
-class _SavingsGoalRow extends StatelessWidget {
-  const _SavingsGoalRow({required this.summary});
-
-  final DashboardSummary summary;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final colors = theme.extension<FinancialColors>();
-    final reached = summary.savingsGoalReached;
-    final gap = (summary.savingsGoalGapInCents ?? 0).abs();
-    final color = reached
-        ? (colors?.positive ?? Colors.green)
-        : theme.colorScheme.onSurfaceVariant;
-
-    return Row(
-      children: [
-        Icon(
-          reached ? Icons.flag_rounded : Icons.outlined_flag,
-          size: 18,
-          color: color,
-        ),
-        const SizedBox(width: 8),
-        Expanded(
-          child: Text(
-            'Meta de economia: ${CurrencyUtils.formatCents(summary.monthlySavingsGoalInCents ?? 0)}',
-            style: theme.textTheme.bodySmall,
-          ),
-        ),
-        Text(
-          reached
-              ? 'Atingida (+${CurrencyUtils.formatCents(gap)})'
-              : 'Faltam ${CurrencyUtils.formatCents(gap)}',
-          style: theme.textTheme.bodySmall?.copyWith(
-            color: color,
-            fontWeight: FontWeight.w600,
-          ),
-        ),
-      ],
-    );
-  }
-}
-
-class _InfoRow extends StatelessWidget {
-  const _InfoRow({
-    required this.label,
-    required this.value,
-    this.valueColor,
-    this.emphasize = false,
-  });
-
-  final String label;
-  final String value;
-  final Color? valueColor;
-  final bool emphasize;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return Row(
-      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-      children: [
-        Flexible(
-          child: Text(
-            label,
-            style: theme.textTheme.bodyMedium?.copyWith(
-              color: theme.colorScheme.onSurfaceVariant,
-              fontWeight: emphasize ? FontWeight.w600 : null,
-            ),
-          ),
-        ),
-        const SizedBox(width: 8),
-        Text(
-          value,
-          style: theme.textTheme.bodyMedium?.copyWith(
-            fontWeight: emphasize ? FontWeight.bold : FontWeight.w600,
-            color: valueColor,
-          ),
-        ),
-      ],
     );
   }
 }

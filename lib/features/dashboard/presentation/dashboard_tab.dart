@@ -1,4 +1,5 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../core/utils/dashboard_calculator.dart';
@@ -40,47 +41,140 @@ class _DashboardContent extends ConsumerWidget {
       (sum, c) => sum + c.amountInCents,
     );
 
-    return ListView(
-      padding: const EdgeInsets.fromLTRB(16, 16, 16, 96),
+    return Center(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 720),
+        child: ListView(
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 96),
+          children: [
+            const DashboardMonthSelector(),
+            const SizedBox(height: 12),
+            DashboardSalaryCard(summary: summary),
+            const SizedBox(height: 12),
+            _DashboardQuickActions(year: summary.year, month: summary.month),
+            const SizedBox(height: 12),
+            DashboardCompositionCard(summary: summary),
+            const SizedBox(height: 12),
+            DashboardCardsDebtSection(summary: summary),
+            const SizedBox(height: 12),
+            DashboardInstallmentsSection(summary: summary),
+            const SizedBox(height: 12),
+            DashboardGroupBalancesSection(summary: summary),
+            const SizedBox(height: 12),
+            _ChartCard(
+              icon: Icons.donut_large_rounded,
+              title: 'Gastos por Categoria',
+              child: summary.categoryTotals.isEmpty
+                  ? const _EmptyChartMessage(
+                      'Nenhuma despesa categorizada neste mês.',
+                    )
+                  : CategoryDonutChart(
+                      categories: summary.categoryTotals,
+                      totalInCents: categoriesTotal,
+                    ),
+            ),
+            const SizedBox(height: 12),
+            _ChartCard(
+              icon: Icons.bar_chart_rounded,
+              title: 'Previsão dos Próximos Meses',
+              child: MonthlyForecastBarChart(
+                points: summary.monthlyForecast,
+                selectedYear: summary.year,
+                selectedMonth: summary.month,
+                monthlySalaryInCents: summary.monthlySalaryInCents,
+                onSelectMonth: (year, month) => ref
+                    .read(selectedDashboardMonthProvider.notifier)
+                    .selectMonth(year, month),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _DashboardQuickActions extends StatelessWidget {
+  const _DashboardQuickActions({required this.year, required this.month});
+
+  final int year;
+  final int month;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final items = [
+      (
+        icon: Icons.repeat_rounded,
+        label: 'Fixos',
+        onTap: () => context.push('/fixed-expenses'),
+      ),
+      (
+        icon: Icons.credit_card_rounded,
+        label: 'Cartões',
+        onTap: () => context.push('/payment-methods'),
+      ),
+      (
+        icon: Icons.savings_outlined,
+        label: 'Extras',
+        onTap: () => context.push('/extra-incomes', extra: DateTime(year, month)),
+      ),
+      (
+        icon: Icons.category_outlined,
+        label: 'Categorias',
+        onTap: () => context.push('/expense-categories'),
+      ),
+    ];
+
+    return Row(
       children: [
-        const DashboardMonthSelector(),
-        const SizedBox(height: 12),
-        DashboardSalaryCard(summary: summary),
-        const SizedBox(height: 12),
-        DashboardCompositionCard(summary: summary),
-        const SizedBox(height: 12),
-        DashboardCardsDebtSection(summary: summary),
-        const SizedBox(height: 12),
-        DashboardInstallmentsSection(summary: summary),
-        const SizedBox(height: 12),
-        DashboardGroupBalancesSection(summary: summary),
-        const SizedBox(height: 12),
-        _ChartCard(
-          icon: Icons.donut_large_rounded,
-          title: 'Gastos por Categoria',
-          child: summary.categoryTotals.isEmpty
-              ? const _EmptyChartMessage(
-                  'Nenhuma despesa categorizada neste mês.',
-                )
-              : CategoryDonutChart(
-                  categories: summary.categoryTotals,
-                  totalInCents: categoriesTotal,
+        for (var i = 0; i < items.length; i++) ...[
+          if (i > 0) const SizedBox(width: 8),
+          Expanded(
+            child: Card(
+              clipBehavior: Clip.antiAlias,
+              child: InkWell(
+                onTap: items[i].onTap,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 6,
+                    vertical: 12,
+                  ),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Container(
+                        width: 36,
+                        height: 36,
+                        decoration: BoxDecoration(
+                          color: theme.colorScheme.primaryContainer,
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                        child: Icon(
+                          items[i].icon,
+                          size: 19,
+                          color: theme.colorScheme.onPrimaryContainer,
+                        ),
+                      ),
+                      const SizedBox(height: 6),
+                      FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: Text(
+                          items[i].label,
+                          maxLines: 1,
+                          style: theme.textTheme.labelSmall?.copyWith(
+                            fontWeight: FontWeight.w600,
+                            color: theme.colorScheme.onSurface,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
-        ),
-        const SizedBox(height: 12),
-        _ChartCard(
-          icon: Icons.bar_chart_rounded,
-          title: 'Previsão dos Próximos Meses',
-          child: MonthlyForecastBarChart(
-            points: summary.monthlyForecast,
-            selectedYear: summary.year,
-            selectedMonth: summary.month,
-            monthlySalaryInCents: summary.monthlySalaryInCents,
-            onSelectMonth: (year, month) => ref
-                .read(selectedDashboardMonthProvider.notifier)
-                .selectMonth(year, month),
+              ),
+            ),
           ),
-        ),
+        ],
       ],
     );
   }

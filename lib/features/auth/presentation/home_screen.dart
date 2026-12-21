@@ -73,6 +73,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     final pendingSyncCount =
         ref.watch(pendingReceiptSyncCountProvider).value ?? 0;
 
+    final theme = Theme.of(context);
     final appUser = ref.watch(currentAppUserProvider).value;
     final firebaseUser = ref.watch(authStateProvider).value;
     final displayName =
@@ -80,7 +81,28 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
 
     return Scaffold(
       appBar: AppBar(
-        title: Text(_titleFor(_selectedIndex, displayName)),
+        title: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (_selectedIndex == 0)
+              Text(
+                'Olá, ${displayName.split(' ').first}',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: theme.textTheme.labelMedium?.copyWith(
+                  color: theme.colorScheme.onSurfaceVariant,
+                ),
+              ),
+            Text(
+              _selectedIndex == 0
+                  ? AppInfo.name
+                  : _titleFor(_selectedIndex, displayName),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ],
+        ),
         actions: [
           if (pendingSyncCount > 0)
             IconButton(
@@ -101,25 +123,21 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
               },
             ),
           IconButton(
-            tooltip: 'Gastos Fixos',
-            icon: const Icon(Icons.repeat_rounded),
-            onPressed: () => context.push('/fixed-expenses'),
-          ),
-          IconButton(
-            tooltip: 'Formas de Pagamento',
-            icon: const Icon(Icons.credit_card_rounded),
-            onPressed: () => context.push('/payment-methods'),
+            tooltip: hideValues ? 'Mostrar valores' : 'Ocultar valores',
+            icon: Icon(
+              hideValues
+                  ? Icons.visibility_off_outlined
+                  : Icons.visibility_outlined,
+            ),
+            onPressed: () =>
+                ref.read(localSettingsProvider.notifier).toggleHideValues(),
           ),
           IconButton(
             tooltip: 'Configurações',
             icon: const Icon(Icons.settings_outlined),
             onPressed: () => context.push('/settings'),
           ),
-          IconButton(
-            tooltip: 'Sair',
-            icon: const Icon(Icons.logout),
-            onPressed: () => ref.read(authRepositoryProvider).signOut(),
-          ),
+          const SizedBox(width: 4),
         ],
       ),
       body: IndexedStack(
@@ -128,27 +146,34 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         children: const [DashboardTab(), PersonalExpensesTab(), GroupsTab()],
       ),
       floatingActionButton: _buildFab(),
-      bottomNavigationBar: NavigationBar(
-        selectedIndex: _selectedIndex,
-        onDestinationSelected: (index) =>
-            setState(() => _selectedIndex = index),
-        destinations: const [
-          NavigationDestination(
-            icon: Icon(Icons.insights_outlined),
-            selectedIcon: Icon(Icons.insights_rounded),
-            label: 'Resumo',
+      bottomNavigationBar: DecoratedBox(
+        decoration: BoxDecoration(
+          border: Border(
+            top: BorderSide(color: theme.colorScheme.outlineVariant),
           ),
-          NavigationDestination(
-            icon: Icon(Icons.account_balance_wallet_outlined),
-            selectedIcon: Icon(Icons.account_balance_wallet_rounded),
-            label: 'Pessoal',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.groups_outlined),
-            selectedIcon: Icon(Icons.groups_rounded),
-            label: 'Grupos',
-          ),
-        ],
+        ),
+        child: NavigationBar(
+          selectedIndex: _selectedIndex,
+          onDestinationSelected: (index) =>
+              setState(() => _selectedIndex = index),
+          destinations: const [
+            NavigationDestination(
+              icon: Icon(Icons.insights_outlined),
+              selectedIcon: Icon(Icons.insights_rounded),
+              label: 'Resumo',
+            ),
+            NavigationDestination(
+              icon: Icon(Icons.account_balance_wallet_outlined),
+              selectedIcon: Icon(Icons.account_balance_wallet_rounded),
+              label: 'Pessoal',
+            ),
+            NavigationDestination(
+              icon: Icon(Icons.groups_outlined),
+              selectedIcon: Icon(Icons.groups_rounded),
+              label: 'Grupos',
+            ),
+          ],
+        ),
       ),
     );
   }
