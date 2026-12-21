@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../../core/location/location_providers.dart';
 import '../../../core/storage/receipt_providers.dart';
+import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/currency_utils.dart';
 import '../../auth/presentation/auth_providers.dart';
 import '../../settings/presentation/local_settings_providers.dart';
@@ -468,19 +469,21 @@ class _PersonalExpensesTabState extends ConsumerState<PersonalExpensesTab> {
                     ),
                   )
                 else
-                  for (final group in groups)
+                  for (var groupIdx = 0; groupIdx < groups.length; groupIdx++)
                     _AccordionGroupCard(
-                      group: group,
-                      isExpanded: activeExpandedId == group.id,
+                      group: groups[groupIdx],
+                      isStriped: groupIdx.isOdd,
+                      isExpanded: activeExpandedId == groups[groupIdx].id,
                       groupBy: _groupBy,
                       dateFormat: dateFormat,
                       onToggle: () {
+                        final groupId = groups[groupIdx].id;
                         setState(() {
-                          if (activeExpandedId == group.id) {
+                          if (activeExpandedId == groupId) {
                             _expandedGroupId = null;
                             _userCollapsedAll = true;
                           } else {
-                            _expandedGroupId = group.id;
+                            _expandedGroupId = groupId;
                             _userCollapsedAll = false;
                           }
                         });
@@ -509,6 +512,7 @@ class _PersonalExpensesTabState extends ConsumerState<PersonalExpensesTab> {
 class _AccordionGroupCard extends StatelessWidget {
   const _AccordionGroupCard({
     required this.group,
+    required this.isStriped,
     required this.isExpanded,
     required this.groupBy,
     required this.dateFormat,
@@ -520,6 +524,7 @@ class _AccordionGroupCard extends StatelessWidget {
   });
 
   final _ExpenseAccordionGroup group;
+  final bool isStriped;
   final bool isExpanded;
   final _PersonalGroupBy groupBy;
   final DateFormat dateFormat;
@@ -532,6 +537,9 @@ class _AccordionGroupCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final headerBgColor = isStriped
+        ? AppTheme.stripeColor(theme.brightness)
+        : theme.colorScheme.surface;
 
     return Padding(
       padding: const EdgeInsets.only(bottom: 10),
@@ -549,82 +557,89 @@ class _AccordionGroupCard extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            InkWell(
-              onTap: onToggle,
-              child: Padding(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 14,
-                  vertical: 14,
-                ),
-                child: Row(
-                  children: [
-                    Container(
-                      width: 42,
-                      height: 42,
-                      decoration: BoxDecoration(
-                        color: isExpanded
-                            ? theme.colorScheme.primaryContainer
-                            : theme.colorScheme.surfaceContainerHigh,
-                        borderRadius: BorderRadius.circular(14),
+            Material(
+              color: headerBgColor,
+              child: InkWell(
+                onTap: onToggle,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 14,
+                    vertical: 14,
+                  ),
+                  child: Row(
+                    children: [
+                      Container(
+                        width: 42,
+                        height: 42,
+                        decoration: BoxDecoration(
+                          color: isExpanded
+                              ? theme.colorScheme.primaryContainer
+                              : (isStriped
+                                    ? theme.colorScheme.surface
+                                    : theme.colorScheme.surfaceContainerHigh),
+                          borderRadius: BorderRadius.circular(14),
+                        ),
+                        child: Icon(
+                          group.icon,
+                          size: 20,
+                          color: isExpanded
+                              ? theme.colorScheme.onPrimaryContainer
+                              : theme.colorScheme.onSurfaceVariant,
+                        ),
                       ),
-                      child: Icon(
-                        group.icon,
-                        size: 20,
-                        color: isExpanded
-                            ? theme.colorScheme.onPrimaryContainer
-                            : theme.colorScheme.onSurfaceVariant,
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              group.title,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: theme.textTheme.titleSmall?.copyWith(
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              group.subtitle,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: theme.textTheme.bodySmall?.copyWith(
+                                color: theme.colorScheme.onSurfaceVariant,
+                              ),
+                            ),
+                          ],
+                        ),
                       ),
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
+                      const SizedBox(width: 10),
+                      Column(
+                        crossAxisAlignment: CrossAxisAlignment.end,
                         children: [
                           Text(
-                            group.title,
+                            CurrencyUtils.formatCents(group.totalCents),
                             maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
                             style: theme.textTheme.titleSmall?.copyWith(
-                              fontWeight: FontWeight.w700,
+                              fontWeight: FontWeight.w800,
+                              fontFeatures: const [
+                                FontFeature.tabularFigures(),
+                              ],
                             ),
                           ),
                           const SizedBox(height: 2),
-                          Text(
-                            group.subtitle,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: theme.textTheme.bodySmall?.copyWith(
-                              color: theme.colorScheme.onSurfaceVariant,
+                          AnimatedRotation(
+                            turns: isExpanded ? 0.5 : 0.0,
+                            duration: const Duration(milliseconds: 200),
+                            child: Icon(
+                              Icons.expand_more_rounded,
+                              size: 20,
+                              color: theme.colorScheme.primary,
                             ),
                           ),
                         ],
                       ),
-                    ),
-                    const SizedBox(width: 10),
-                    Column(
-                      crossAxisAlignment: CrossAxisAlignment.end,
-                      children: [
-                        Text(
-                          CurrencyUtils.formatCents(group.totalCents),
-                          maxLines: 1,
-                          style: theme.textTheme.titleSmall?.copyWith(
-                            fontWeight: FontWeight.w800,
-                            fontFeatures: const [FontFeature.tabularFigures()],
-                          ),
-                        ),
-                        const SizedBox(height: 2),
-                        AnimatedRotation(
-                          turns: isExpanded ? 0.5 : 0.0,
-                          duration: const Duration(milliseconds: 200),
-                          child: Icon(
-                            Icons.expand_more_rounded,
-                            size: 20,
-                            color: theme.colorScheme.primary,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
               ),
             ),
@@ -643,13 +658,12 @@ class _AccordionGroupCard extends StatelessWidget {
                           if (i > 0)
                             Divider(
                               height: 1,
-                              indent: 14,
-                              endIndent: 14,
                               color: theme.colorScheme.outlineVariant
-                                  .withValues(alpha: 0.6),
+                                  .withValues(alpha: 0.65),
                             ),
                           _AccordionExpenseRow(
                             expense: group.expenses[i],
+                            isStriped: i.isOdd,
                             showCategory: groupBy == _PersonalGroupBy.month,
                             dateFormat: dateFormat,
                             onTap: () => onTapExpense(group.expenses[i]),
@@ -676,6 +690,7 @@ class _AccordionGroupCard extends StatelessWidget {
 class _AccordionExpenseRow extends StatelessWidget {
   const _AccordionExpenseRow({
     required this.expense,
+    required this.isStriped,
     required this.showCategory,
     required this.dateFormat,
     required this.onTap,
@@ -685,6 +700,7 @@ class _AccordionExpenseRow extends StatelessWidget {
   });
 
   final Expense expense;
+  final bool isStriped;
   final bool showCategory;
   final DateFormat dateFormat;
   final VoidCallback onTap;
@@ -695,32 +711,39 @@ class _AccordionExpenseRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final rowBgColor = isStriped
+        ? AppTheme.stripeColor(theme.brightness)
+        : theme.colorScheme.surface;
     final metaParts = <String>[
       if (showCategory) expense.categoryLabel,
       dateFormat.format(expense.date),
       if (expense.paymentMethodName != null) expense.paymentMethodName!,
     ];
 
-    return InkWell(
-      onTap: onTap,
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(14, 10, 6, 10),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Container(
-              width: 36,
-              height: 36,
-              decoration: BoxDecoration(
-                color: theme.colorScheme.surfaceContainerHigh,
-                borderRadius: BorderRadius.circular(11),
+    return Material(
+      color: rowBgColor,
+      child: InkWell(
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(14, 10, 6, 10),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Container(
+                width: 36,
+                height: 36,
+                decoration: BoxDecoration(
+                  color: isStriped
+                      ? theme.colorScheme.surface
+                      : theme.colorScheme.surfaceContainerHigh,
+                  borderRadius: BorderRadius.circular(11),
+                ),
+                child: Icon(
+                  expense.categoryIcon,
+                  size: 18,
+                  color: theme.colorScheme.primary,
+                ),
               ),
-              child: Icon(
-                expense.categoryIcon,
-                size: 18,
-                color: theme.colorScheme.primary,
-              ),
-            ),
             const SizedBox(width: 10),
             Expanded(
               child: Column(
@@ -852,6 +875,7 @@ class _AccordionExpenseRow extends StatelessWidget {
           ],
         ),
       ),
+    ),
     );
   }
 }
