@@ -14,6 +14,7 @@ import '../../notifications/presentation/notification_providers.dart';
 import '../../security/presentation/app_lock_providers.dart';
 import '../domain/app_settings.dart';
 import '../domain/local_settings.dart';
+import 'about_screen.dart';
 import 'account_settings_section.dart';
 import 'local_settings_providers.dart';
 import 'settings_providers.dart';
@@ -37,6 +38,7 @@ class SettingsScreen extends ConsumerWidget {
           _ReceiptsSection(),
           _PrivacySection(),
           AccountSettingsSection(),
+          AboutSettingsSection(),
         ],
       ),
     );
