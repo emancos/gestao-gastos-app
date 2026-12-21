@@ -14,6 +14,14 @@
       },
       "oauth_client": [
         {
+          "client_id": "755893397023-9o1tcv26elhtgooq61k5c33qvet3c1i3.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.emmanuelcdasilva.gestao_contas_app",
+            "certificate_hash": "4e9f5fd6d260bc46a89da7f78afd49221301c499"
+          }
+        },
+        {
           "client_id": "755893397023-nel990n63gk28a845uoajbomkbv1vmuj.apps.googleusercontent.com",
           "client_type": 1,
           "android_info": {
