@@ -28,6 +28,7 @@ import '../../settings/presentation/settings_providers.dart';
 import '../domain/custom_expense_category.dart';
 import '../domain/expense.dart';
 import '../domain/expense_location.dart';
+import 'amount_calculator_sheet.dart';
 import 'expense_category_ui.dart';
 import 'expense_providers.dart';
 import 'location_picker_sheet.dart';
@@ -72,6 +73,8 @@ class _ExpenseFormScreenState extends ConsumerState<ExpenseFormScreen> {
   // Parcelamento (apenas na criação de nova compra)
   bool _isInstallment = false;
   int _installmentCount = 2;
+  bool _inputByInstallmentValue = false;
+  int _paidInstallmentsCount = 0;
 
   // Campos exclusivos de grupo
   late String _paidByUserId;
@@ -211,8 +214,18 @@ class _ExpenseFormScreenState extends ConsumerState<ExpenseFormScreen> {
     super.dispose();
   }
 
-  int get _parsedTotalCents =>
+  int get _rawInputCents =>
       CurrencyUtils.parseToCents(_amountController.text) ?? 0;
+
+  int get _parsedTotalCents {
+    if (!_isEditing && _isInstallment && _inputByInstallmentValue) {
+      return InstallmentCalculator.totalFromInstallmentAmount(
+        installmentAmountInCents: _rawInputCents,
+        installmentCount: _installmentCount,
+      );
+    }
+    return _rawInputCents;
+  }
 
   void _setInstallmentCount(int value) {
     final clamped = value.clamp(
@@ -222,6 +235,79 @@ class _ExpenseFormScreenState extends ConsumerState<ExpenseFormScreen> {
     setState(() {
       _installmentCount = clamped;
       _installmentsController.text = '$clamped';
+      if (_paidInstallmentsCount >= clamped) {
+        _paidInstallmentsCount = clamped - 1;
+      }
+    });
+  }
+
+  void _setPaidInstallmentsCount(int value) {
+    final maxPaid = (_installmentCount - 1).clamp(0, 47);
+    setState(() {
+      _paidInstallmentsCount = value.clamp(0, maxPaid);
+    });
+  }
+
+  void _setInputByInstallmentValue(bool byInstallment) {
+    if (_inputByInstallmentValue == byInstallment) return;
+    final currentRaw = _rawInputCents;
+    setState(() {
+      _inputByInstallmentValue = byInstallment;
+      if (currentRaw > 0 && _installmentCount >= 2) {
+        final converted = byInstallment
+            ? (currentRaw / _installmentCount).round()
+            : InstallmentCalculator.totalFromInstallmentAmount(
+                installmentAmountInCents: currentRaw,
+                installmentCount: _installmentCount,
+              );
+        _amountController.text = CurrencyUtils.formatCentsForInput(converted);
+      }
+    });
+  }
+
+  Future<void> _openAmountCalculator() async {
+    final currentRaw = _rawInputCents;
+    final initialInstallment = _inputByInstallmentValue
+        ? currentRaw
+        : (_isInstallment && currentRaw > 0
+              ? (currentRaw / _installmentCount).round()
+              : null);
+
+    final result = await showAmountCalculatorSheet(
+      context,
+      isInstallment: !_isEditing && _isInstallment,
+      installmentCount: _installmentCount,
+      initialInstallmentCents: initialInstallment,
+      initialExpressionCents: currentRaw > 0 ? currentRaw : null,
+    );
+    if (result == null || !mounted) return;
+
+    setState(() {
+      if (result.fromInstallmentTab &&
+          !_isEditing &&
+          result.installmentCount != null) {
+        _isInstallment = true;
+        _installmentCount = result.installmentCount!.clamp(
+          InstallmentCalculator.minInstallments,
+          InstallmentCalculator.maxInstallments,
+        );
+        _installmentsController.text = '$_installmentCount';
+        if (_paidInstallmentsCount >= _installmentCount) {
+          _paidInstallmentsCount = _installmentCount - 1;
+        }
+      }
+
+      final valueToFill =
+          (!_isEditing &&
+              _isInstallment &&
+              _inputByInstallmentValue &&
+              result.installmentAmountInCents != null)
+          ? result.installmentAmountInCents!
+          : (!_isEditing && _isInstallment && _inputByInstallmentValue)
+          ? (result.totalAmountInCents / _installmentCount).round()
+          : result.totalAmountInCents;
+
+      _amountController.text = CurrencyUtils.formatCentsForInput(valueToFill);
     });
   }
 
@@ -431,8 +517,8 @@ class _ExpenseFormScreenState extends ConsumerState<ExpenseFormScreen> {
     final appUser = ref.read(currentAppUserProvider).value;
     if (currentUser == null) return;
 
-    final totalCents = CurrencyUtils.parseToCents(_amountController.text);
-    if (totalCents == null || totalCents <= 0) {
+    final totalCents = _parsedTotalCents;
+    if (totalCents <= 0) {
       _showError('Informe um valor total maior que zero.');
       return;
     }
@@ -518,6 +604,7 @@ class _ExpenseFormScreenState extends ConsumerState<ExpenseFormScreen> {
         plan = InstallmentCalculator.generatePlan(
           totalAmountInCents: totalCents,
           installmentCount: parsedCount,
+          paidInstallmentsCount: _paidInstallmentsCount,
           firstDate: _selectedDate,
           totalSplits: computedSplits,
         );
@@ -847,10 +934,24 @@ class _ExpenseFormScreenState extends ConsumerState<ExpenseFormScreen> {
               },
             ),
             const SizedBox(height: 16),
+            if (!_isEditing && _isInstallment) ...[
+              SegmentedButton<bool>(
+                showSelectedIcon: false,
+                segments: const [
+                  ButtonSegment(value: false, label: Text('Valor total')),
+                  ButtonSegment(value: true, label: Text('Valor da parcela')),
+                ],
+                selected: {_inputByInstallmentValue},
+                onSelectionChanged: (selection) =>
+                    _setInputByInstallmentValue(selection.first),
+              ),
+              const SizedBox(height: 12),
+            ],
             Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Expanded(
+                  flex: 6,
                   child: TextFormField(
                     controller: _amountController,
                     keyboardType: const TextInputType.numberWithOptions(
@@ -859,10 +960,17 @@ class _ExpenseFormScreenState extends ConsumerState<ExpenseFormScreen> {
                     onChanged: (_) => setState(() {}),
                     decoration: InputDecoration(
                       labelText: !_isEditing && _isInstallment
-                          ? 'Valor total da compra'
+                          ? (_inputByInstallmentValue
+                                ? 'Valor da parcela'
+                                : 'Valor total da compra')
                           : 'Valor total',
                       hintText: '0,00',
                       prefixText: 'R\$ ',
+                      suffixIcon: IconButton(
+                        tooltip: 'Abrir calculadora',
+                        icon: const Icon(Icons.calculate_outlined, size: 20),
+                        onPressed: _openAmountCalculator,
+                      ),
                     ),
                     validator: (value) {
                       final parsed = CurrencyUtils.parseToCents(value ?? '');
@@ -873,23 +981,26 @@ class _ExpenseFormScreenState extends ConsumerState<ExpenseFormScreen> {
                     },
                   ),
                 ),
-                const SizedBox(width: 12),
+                const SizedBox(width: 10),
                 Expanded(
+                  flex: 4,
                   child: InkWell(
                     onTap: _pickDate,
-                    borderRadius: BorderRadius.circular(12),
+                    borderRadius: BorderRadius.circular(14),
                     child: InputDecorator(
                       decoration: InputDecoration(
                         labelText: !_isEditing && _isInstallment
-                            ? '1ª parcela'
+                            ? (_paidInstallmentsCount > 0
+                                  ? 'Parcela ${_paidInstallmentsCount + 1}/$_installmentCount'
+                                  : '1ª parcela')
                             : 'Data',
                         contentPadding: const EdgeInsets.symmetric(
-                          horizontal: 12,
-                          vertical: 16,
+                          horizontal: 10,
+                          vertical: 14,
                         ),
                         prefixIcon: const Padding(
-                          padding: EdgeInsets.only(left: 12, right: 6),
-                          child: Icon(Icons.calendar_today_outlined, size: 18),
+                          padding: EdgeInsets.only(left: 10, right: 4),
+                          child: Icon(Icons.calendar_today_outlined, size: 17),
                         ),
                         prefixIconConstraints: const BoxConstraints(
                           minWidth: 0,
@@ -910,6 +1021,52 @@ class _ExpenseFormScreenState extends ConsumerState<ExpenseFormScreen> {
                 ),
               ],
             ),
+            if (!_isEditing && _isInstallment && _parsedTotalCents > 0) ...[
+              const SizedBox(height: 8),
+              Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 8,
+                ),
+                decoration: BoxDecoration(
+                  color: theme.colorScheme.primaryContainer.withValues(
+                    alpha: 0.7,
+                  ),
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Flexible(
+                      child: Text(
+                        _inputByInstallmentValue
+                            ? 'Total calculado (${_installmentCount}x):'
+                            : 'Valor por parcela (${_installmentCount}x):',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: theme.colorScheme.onPrimaryContainer,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Text(
+                      _inputByInstallmentValue
+                          ? CurrencyUtils.formatCents(_parsedTotalCents)
+                          : CurrencyUtils.formatCents(
+                              (_parsedTotalCents / _installmentCount).round(),
+                            ),
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: theme.colorScheme.onPrimaryContainer,
+                        fontWeight: FontWeight.w800,
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
             const SizedBox(height: 16),
             Row(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -1128,7 +1285,10 @@ class _ExpenseFormScreenState extends ConsumerState<ExpenseFormScreen> {
                 _isEditing
                     ? 'Salvar alterações'
                     : _isInstallment
-                    ? 'Registrar compra em ${_installmentCount}x'
+                    ? (_paidInstallmentsCount > 0
+                          ? 'Registrar ${_installmentCount - _paidInstallmentsCount} parcelas '
+                                '(${_paidInstallmentsCount + 1}/$_installmentCount a $_installmentCount/$_installmentCount)'
+                          : 'Registrar compra em ${_installmentCount}x')
                     : 'Registrar despesa',
               ),
             ),
@@ -1143,6 +1303,8 @@ class _ExpenseFormScreenState extends ConsumerState<ExpenseFormScreen> {
   Widget _buildInstallmentsCard(ThemeData theme) {
     final total = _parsedTotalCents;
     final splits = _tryComputeCurrentSplits(total);
+    final financialColors = theme.extension<FinancialColors>();
+    final positiveColor = financialColors?.positive ?? Colors.green;
     List<InstallmentPlanItem>? previewPlan;
 
     if (_isInstallment && total > 0 && splits != null) {
@@ -1150,6 +1312,7 @@ class _ExpenseFormScreenState extends ConsumerState<ExpenseFormScreen> {
         previewPlan = InstallmentCalculator.generatePlan(
           totalAmountInCents: total,
           installmentCount: _installmentCount,
+          paidInstallmentsCount: _paidInstallmentsCount,
           firstDate: _selectedDate,
           totalSplits: splits,
         );
@@ -1159,6 +1322,17 @@ class _ExpenseFormScreenState extends ConsumerState<ExpenseFormScreen> {
     }
 
     const quickOptions = [2, 3, 4, 6, 10, 12];
+    final remainingCount = (_installmentCount - _paidInstallmentsCount).clamp(
+      1,
+      _installmentCount,
+    );
+    final remainingTotalCents = previewPlan?.fold<int>(
+      0,
+      (sum, item) => sum + item.amountInCents,
+    );
+    final alreadyPaidCents = remainingTotalCents != null
+        ? (total - remainingTotalCents).clamp(0, total)
+        : 0;
 
     return Card(
       child: Padding(
@@ -1182,7 +1356,13 @@ class _ExpenseFormScreenState extends ConsumerState<ExpenseFormScreen> {
                     : 'Divide o valor em parcelas mensais',
               ),
               value: _isInstallment,
-              onChanged: (value) => setState(() => _isInstallment = value),
+              onChanged: (value) => setState(() {
+                _isInstallment = value;
+                if (!value) {
+                  _inputByInstallmentValue = false;
+                  _paidInstallmentsCount = 0;
+                }
+              }),
             ),
             if (_isInstallment) ...[
               const SizedBox(height: 12),
@@ -1214,7 +1394,12 @@ class _ExpenseFormScreenState extends ConsumerState<ExpenseFormScreen> {
                   if (parsed != null &&
                       parsed >= InstallmentCalculator.minInstallments &&
                       parsed <= InstallmentCalculator.maxInstallments) {
-                    setState(() => _installmentCount = parsed);
+                    setState(() {
+                      _installmentCount = parsed;
+                      if (_paidInstallmentsCount >= parsed) {
+                        _paidInstallmentsCount = parsed - 1;
+                      }
+                    });
                   }
                 },
                 validator: (value) {
@@ -1228,27 +1413,198 @@ class _ExpenseFormScreenState extends ConsumerState<ExpenseFormScreen> {
                   return null;
                 },
               ),
+              const SizedBox(height: 12),
+              Container(
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: theme.colorScheme.surfaceContainerHigh,
+                  borderRadius: BorderRadius.circular(14),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                'Parcelas já pagas (retroativo)',
+                                style: theme.textTheme.bodyMedium?.copyWith(
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                              const SizedBox(height: 2),
+                              Text(
+                                _paidInstallmentsCount == 0
+                                    ? 'Lançar todas as $_installmentCount parcelas'
+                                    : 'Começar na parcela ${_paidInstallmentsCount + 1}/$_installmentCount',
+                                style: theme.textTheme.bodySmall?.copyWith(
+                                  color: theme.colorScheme.onSurfaceVariant,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        IconButton.outlined(
+                          tooltip: 'Diminuir parcelas pagas',
+                          visualDensity: VisualDensity.compact,
+                          onPressed: _paidInstallmentsCount > 0
+                              ? () => _setPaidInstallmentsCount(
+                                  _paidInstallmentsCount - 1,
+                                )
+                              : null,
+                          icon: const Icon(Icons.remove, size: 18),
+                        ),
+                        SizedBox(
+                          width: 34,
+                          child: Text(
+                            '$_paidInstallmentsCount',
+                            textAlign: TextAlign.center,
+                            style: theme.textTheme.titleSmall?.copyWith(
+                              fontWeight: FontWeight.w800,
+                              fontFeatures: const [
+                                FontFeature.tabularFigures(),
+                              ],
+                            ),
+                          ),
+                        ),
+                        IconButton.outlined(
+                          tooltip: 'Aumentar parcelas pagas',
+                          visualDensity: VisualDensity.compact,
+                          onPressed:
+                              _paidInstallmentsCount < _installmentCount - 1
+                              ? () => _setPaidInstallmentsCount(
+                                  _paidInstallmentsCount + 1,
+                                )
+                              : null,
+                          icon: const Icon(Icons.add, size: 18),
+                        ),
+                      ],
+                    ),
+                    if (_paidInstallmentsCount > 0) ...[
+                      const SizedBox(height: 10),
+                      ClipRRect(
+                        borderRadius: BorderRadius.circular(6),
+                        child: SizedBox(
+                          height: 6,
+                          child: Row(
+                            children: [
+                              Expanded(
+                                flex: _paidInstallmentsCount,
+                                child: ColoredBox(color: positiveColor),
+                              ),
+                              Expanded(
+                                flex: remainingCount,
+                                child: ColoredBox(
+                                  color: theme.colorScheme.primary,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
               if (previewPlan != null && previewPlan.isNotEmpty) ...[
                 const SizedBox(height: 14),
                 Container(
                   padding: const EdgeInsets.all(12),
                   decoration: BoxDecoration(
-                    color: theme.colorScheme.surfaceContainerHighest,
-                    borderRadius: BorderRadius.circular(12),
+                    color: theme.colorScheme.primaryContainer.withValues(
+                      alpha: 0.6,
+                    ),
+                    borderRadius: BorderRadius.circular(14),
                   ),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        'Prévia do parcelamento (${previewPlan.length}x)',
+                        _paidInstallmentsCount > 0
+                            ? 'Resumo do parcelamento ($remainingCount de $_installmentCount restantes)'
+                            : 'Prévia do parcelamento (${previewPlan.length}x)',
                         style: theme.textTheme.labelLarge?.copyWith(
                           fontWeight: FontWeight.bold,
+                          color: theme.colorScheme.onPrimaryContainer,
                         ),
                       ),
-                      const SizedBox(height: 4),
+                      const SizedBox(height: 6),
+                      if (_paidInstallmentsCount > 0) ...[
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            Text(
+                              'Compra original (${_installmentCount}x):',
+                              style: theme.textTheme.bodySmall,
+                            ),
+                            Text(
+                              CurrencyUtils.formatCents(total),
+                              style: theme.textTheme.bodySmall?.copyWith(
+                                fontWeight: FontWeight.w700,
+                                fontFeatures: const [
+                                  FontFeature.tabularFigures(),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 2),
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            Text(
+                              'Já pago ($_paidInstallmentsCount ${_paidInstallmentsCount == 1 ? 'parcela' : 'parcelas'}):',
+                              style: theme.textTheme.bodySmall?.copyWith(
+                                color: positiveColor,
+                              ),
+                            ),
+                            Text(
+                              '- ${CurrencyUtils.formatCents(alreadyPaidCents)}',
+                              style: theme.textTheme.bodySmall?.copyWith(
+                                color: positiveColor,
+                                fontWeight: FontWeight.w700,
+                                fontFeatures: const [
+                                  FontFeature.tabularFigures(),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 2),
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            Text(
+                              'Restante a lançar:',
+                              style: theme.textTheme.bodySmall?.copyWith(
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                            Text(
+                              CurrencyUtils.formatCents(
+                                remainingTotalCents ?? 0,
+                              ),
+                              style: theme.textTheme.bodySmall?.copyWith(
+                                fontWeight: FontWeight.w800,
+                                color: theme.colorScheme.primary,
+                                fontFeatures: const [
+                                  FontFeature.tabularFigures(),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ),
+                        const Divider(height: 14),
+                      ],
                       Text(
-                        '1ª parcela: ${CurrencyUtils.formatCents(previewPlan.first.amountInCents)} em ${_dateFormat.format(previewPlan.first.dueDate)}'
-                        '\nÚltima: ${CurrencyUtils.formatCents(previewPlan.last.amountInCents)} em ${_dateFormat.format(previewPlan.last.dueDate)}',
+                        'Parcela ${previewPlan.first.installmentNumber}/${previewPlan.first.installmentTotal}: '
+                        '${CurrencyUtils.formatCents(previewPlan.first.amountInCents)} em ${_dateFormat.format(previewPlan.first.dueDate)}'
+                        '\nÚltima (${previewPlan.last.installmentNumber}/${previewPlan.last.installmentTotal}): '
+                        '${CurrencyUtils.formatCents(previewPlan.last.amountInCents)} em ${_dateFormat.format(previewPlan.last.dueDate)}',
                         style: theme.textTheme.bodySmall,
                       ),
                       if (_isGroup && splits != null) ...[
@@ -1259,6 +1615,10 @@ class _ExpenseFormScreenState extends ConsumerState<ExpenseFormScreen> {
                           );
                           final firstShare =
                               previewPlan!.first.splits[entry.key] ?? 0;
+                          final memberRemaining = previewPlan.fold<int>(
+                            0,
+                            (s, item) => s + (item.splits[entry.key] ?? 0),
+                          );
                           return Padding(
                             padding: const EdgeInsets.symmetric(vertical: 2),
                             child: Row(
@@ -1271,9 +1631,10 @@ class _ExpenseFormScreenState extends ConsumerState<ExpenseFormScreen> {
                                     style: theme.textTheme.bodySmall,
                                   ),
                                 ),
+                                const SizedBox(width: 8),
                                 Text(
                                   '${previewPlan.length}x ~${CurrencyUtils.formatCents(firstShare)} '
-                                  '(total ${CurrencyUtils.formatCents(entry.value)})',
+                                  '(${CurrencyUtils.formatCents(memberRemaining)})',
                                   style: theme.textTheme.bodySmall?.copyWith(
                                     fontWeight: FontWeight.w600,
                                     color: theme.colorScheme.primary,
