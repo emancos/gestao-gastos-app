@@ -57,6 +57,40 @@ class PaymentMethod {
   bool get isGroupMethod => groupId != null && groupId!.isNotEmpty;
   bool get isSharedInGroup => isGroupMethod && ownerMemberId == null;
 
+  /// Calcula a data de vencimento da fatura em que uma compra realizada em
+  /// [purchaseDate] irá cair, considerando [dueDay] e (se configurado)
+  /// [closingDay]. Retorna `null` se o cartão não tiver [dueDay] configurado.
+  DateTime? nextDueDateForPurchase(DateTime purchaseDate) {
+    final due = dueDay;
+    if (!type.isCard || due == null || due < 1 || due > 31) return null;
+
+    var monthOffset = 0;
+    final closing = closingDay;
+
+    if (closing != null && closing >= 1 && closing <= 31) {
+      final afterClosing = purchaseDate.day >= closing;
+      if (due >= closing) {
+        monthOffset = afterClosing ? 1 : 0;
+      } else {
+        // Vencimento ocorre no mês seguinte ao fechamento.
+        monthOffset = afterClosing ? 2 : 1;
+      }
+    } else {
+      // Sem dia de fechamento configurado: se o vencimento deste mês já passou,
+      // agenda para o próximo mês.
+      monthOffset = purchaseDate.day > due ? 1 : 0;
+    }
+
+    final totalMonths =
+        (purchaseDate.year * 12) + (purchaseDate.month - 1) + monthOffset;
+    final targetYear = totalMonths ~/ 12;
+    final targetMonth = (totalMonths % 12) + 1;
+    final lastDayOfMonth = DateTime(targetYear, targetMonth + 1, 0).day;
+    final clampedDay = due > lastDayOfMonth ? lastDayOfMonth : due;
+
+    return DateTime(targetYear, targetMonth, clampedDay);
+  }
+
   factory PaymentMethod.fromFirestore(
     DocumentSnapshot<Map<String, dynamic>> doc, {
     String? fallbackGroupId,
