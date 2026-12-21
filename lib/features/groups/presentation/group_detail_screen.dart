@@ -575,153 +575,278 @@ class GroupDetailScreen extends ConsumerWidget {
                   ),
                 )
               else
-                ...expenses.map((expense) {
-                  final payerName = group.memberName(expense.paidByUserId);
-                  final subtitle = [
-                    'Pago por $payerName',
-                    if (expense.isInstallment)
-                      'Parcela ${expense.installmentLabel}',
-                    expense.splitType.label,
-                    dateFormat.format(expense.date),
-                    if (expense.paymentMethodName != null)
-                      expense.paymentMethodName!,
-                  ].join(' • ');
-
-                  return Padding(
-                    padding: const EdgeInsets.only(bottom: 10),
-                    child: Card(
-                      child: ListTile(
-                        leading: CircleAvatar(
-                          backgroundColor: theme.colorScheme.primaryContainer,
-                          foregroundColor: theme.colorScheme.onPrimaryContainer,
-                          child: Icon(expense.categoryIcon),
-                        ),
-                        title: Row(
-                          children: [
-                            Expanded(
-                              child: Text(
-                                expense.title,
-                                style: const TextStyle(
-                                  fontWeight: FontWeight.w600,
-                                ),
-                                overflow: TextOverflow.ellipsis,
-                              ),
+                Card(
+                  clipBehavior: Clip.antiAlias,
+                  child: Column(
+                    children: [
+                      for (var i = 0; i < expenses.length; i++) ...[
+                        if (i > 0)
+                          Divider(
+                            height: 1,
+                            color: theme.colorScheme.outlineVariant.withValues(
+                              alpha: 0.65,
                             ),
-                            if (expense.isInstallment)
-                              Container(
-                                margin: const EdgeInsets.only(left: 6),
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 6,
-                                  vertical: 2,
-                                ),
-                                decoration: BoxDecoration(
-                                  color: theme.colorScheme.secondaryContainer,
-                                  borderRadius: BorderRadius.circular(8),
-                                ),
-                                child: Text(
-                                  expense.installmentLabel!,
-                                  style: theme.textTheme.labelSmall?.copyWith(
-                                    fontWeight: FontWeight.bold,
-                                    color:
-                                        theme.colorScheme.onSecondaryContainer,
+                          ),
+                        Builder(
+                          builder: (context) {
+                            final expense = expenses[i];
+                            final isStriped = i.isOdd;
+                            final rowBgColor = isStriped
+                                ? AppTheme.stripeColor(theme.brightness)
+                                : theme.colorScheme.surface;
+                            final payerName = group.memberName(
+                              expense.paidByUserId,
+                            );
+                            final subtitle = [
+                              'Pago por $payerName',
+                              if (expense.isInstallment)
+                                'Parcela ${expense.installmentLabel}',
+                              expense.splitType.label,
+                              dateFormat.format(expense.date),
+                              if (expense.paymentMethodName != null)
+                                expense.paymentMethodName!,
+                            ].join(' • ');
+
+                            return Material(
+                              color: rowBgColor,
+                              child: InkWell(
+                                onTap: () => context.push(
+                                  '/expense-form',
+                                  extra: ExpenseFormArgs(
+                                    group: group,
+                                    existing: expense,
                                   ),
                                 ),
-                              ),
-                          ],
-                        ),
-                        subtitle: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(subtitle),
-                            if (expense.hasLocation)
-                              Padding(
-                                padding: const EdgeInsets.only(top: 4),
-                                child: InkWell(
-                                  borderRadius: BorderRadius.circular(6),
-                                  onTap: () => ref
-                                      .read(locationServiceProvider)
-                                      .openInMaps(expense.location!),
+                                child: Padding(
+                                  padding: const EdgeInsets.fromLTRB(
+                                    14,
+                                    12,
+                                    6,
+                                    12,
+                                  ),
                                   child: Row(
-                                    mainAxisSize: MainAxisSize.min,
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
                                     children: [
-                                      Icon(
-                                        expense.location!.isAddressPending
-                                            ? Icons.gps_fixed_rounded
-                                            : Icons.location_on_outlined,
-                                        size: 14,
-                                        color: theme.colorScheme.primary,
+                                      CircleAvatar(
+                                        radius: 20,
+                                        backgroundColor:
+                                            theme.colorScheme.primaryContainer,
+                                        foregroundColor: theme
+                                            .colorScheme
+                                            .onPrimaryContainer,
+                                        child: Icon(
+                                          expense.categoryIcon,
+                                          size: 20,
+                                        ),
                                       ),
-                                      const SizedBox(width: 4),
-                                      Flexible(
-                                        child: Text(
-                                          expense.location!.displayTitle,
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: theme.textTheme.labelSmall
-                                              ?.copyWith(
+                                      const SizedBox(width: 12),
+                                      Expanded(
+                                        child: Column(
+                                          crossAxisAlignment:
+                                              CrossAxisAlignment.start,
+                                          children: [
+                                            Row(
+                                              children: [
+                                                Expanded(
+                                                  child: Text(
+                                                    expense.title,
+                                                    maxLines: 1,
+                                                    overflow:
+                                                        TextOverflow.ellipsis,
+                                                    style: theme
+                                                        .textTheme
+                                                        .bodyMedium
+                                                        ?.copyWith(
+                                                          fontWeight:
+                                                              FontWeight.w700,
+                                                        ),
+                                                  ),
+                                                ),
+                                                if (expense.isInstallment)
+                                                  Container(
+                                                    margin:
+                                                        const EdgeInsets.only(
+                                                          left: 6,
+                                                        ),
+                                                    padding:
+                                                        const EdgeInsets.symmetric(
+                                                          horizontal: 6,
+                                                          vertical: 2,
+                                                        ),
+                                                    decoration: BoxDecoration(
+                                                      color: theme
+                                                          .colorScheme
+                                                          .secondaryContainer,
+                                                      borderRadius:
+                                                          BorderRadius.circular(
+                                                            8,
+                                                          ),
+                                                    ),
+                                                    child: Text(
+                                                      expense.installmentLabel!,
+                                                      style: theme
+                                                          .textTheme
+                                                          .labelSmall
+                                                          ?.copyWith(
+                                                            fontWeight:
+                                                                FontWeight.bold,
+                                                            color: theme
+                                                                .colorScheme
+                                                                .onSecondaryContainer,
+                                                          ),
+                                                    ),
+                                                  ),
+                                                const SizedBox(width: 8),
+                                                Text(
+                                                  CurrencyUtils.formatCents(
+                                                    expense.totalAmountInCents,
+                                                  ),
+                                                  maxLines: 1,
+                                                  style: theme
+                                                      .textTheme
+                                                      .bodyMedium
+                                                      ?.copyWith(
+                                                        fontWeight:
+                                                            FontWeight.w800,
+                                                        fontFeatures: const [
+                                                          FontFeature.tabularFigures(),
+                                                        ],
+                                                      ),
+                                                ),
+                                              ],
+                                            ),
+                                            const SizedBox(height: 3),
+                                            Text(
+                                              subtitle,
+                                              maxLines: 2,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: theme.textTheme.bodySmall
+                                                  ?.copyWith(
+                                                    color: theme
+                                                        .colorScheme
+                                                        .onSurfaceVariant,
+                                                  ),
+                                            ),
+                                            if (expense.hasLocation)
+                                              Padding(
+                                                padding: const EdgeInsets.only(
+                                                  top: 4,
+                                                ),
+                                                child: InkWell(
+                                                  borderRadius:
+                                                      BorderRadius.circular(6),
+                                                  onTap: () => ref
+                                                      .read(
+                                                        locationServiceProvider,
+                                                      )
+                                                      .openInMaps(
+                                                        expense.location!,
+                                                      ),
+                                                  child: Row(
+                                                    mainAxisSize:
+                                                        MainAxisSize.min,
+                                                    children: [
+                                                      Icon(
+                                                        expense
+                                                                .location!
+                                                                .isAddressPending
+                                                            ? Icons
+                                                                  .gps_fixed_rounded
+                                                            : Icons
+                                                                  .location_on_outlined,
+                                                        size: 14,
+                                                        color: theme
+                                                            .colorScheme
+                                                            .primary,
+                                                      ),
+                                                      const SizedBox(width: 4),
+                                                      Flexible(
+                                                        child: Text(
+                                                          expense
+                                                              .location!
+                                                              .displayTitle,
+                                                          maxLines: 1,
+                                                          overflow: TextOverflow
+                                                              .ellipsis,
+                                                          style: theme
+                                                              .textTheme
+                                                              .labelSmall
+                                                              ?.copyWith(
+                                                                color: theme
+                                                                    .colorScheme
+                                                                    .primary,
+                                                                fontWeight:
+                                                                    FontWeight
+                                                                        .w600,
+                                                              ),
+                                                        ),
+                                                      ),
+                                                    ],
+                                                  ),
+                                                ),
+                                              ),
+                                          ],
+                                        ),
+                                      ),
+                                      const SizedBox(width: 2),
+                                      Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          if (expense.hasReceipt)
+                                            IconButton(
+                                              tooltip: expense.isReceiptPending
+                                                  ? 'Nota pendente de sincronização'
+                                                  : 'Ver nota fiscal',
+                                              visualDensity:
+                                                  VisualDensity.compact,
+                                              icon: Icon(
+                                                expense.isReceiptPending
+                                                    ? Icons
+                                                          .cloud_upload_outlined
+                                                    : Icons
+                                                          .receipt_long_rounded,
+                                                size: 18,
                                                 color:
                                                     theme.colorScheme.primary,
-                                                fontWeight: FontWeight.w600,
                                               ),
-                                        ),
+                                              onPressed: () => context.push(
+                                                '/receipt-viewer',
+                                                extra: expense,
+                                              ),
+                                            ),
+                                          IconButton(
+                                            tooltip: 'Excluir',
+                                            visualDensity:
+                                                VisualDensity.compact,
+                                            icon: Icon(
+                                              Icons.delete_outline,
+                                              size: 18,
+                                              color: theme
+                                                  .colorScheme
+                                                  .onSurfaceVariant,
+                                            ),
+                                            onPressed: () =>
+                                                _confirmDeleteExpense(
+                                                  context,
+                                                  ref,
+                                                  expense,
+                                                  expenses,
+                                                ),
+                                          ),
+                                        ],
                                       ),
                                     ],
                                   ),
                                 ),
                               ),
-                          ],
+                            );
+                          },
                         ),
-                        trailing: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            if (expense.hasReceipt)
-                              IconButton(
-                                tooltip: expense.isReceiptPending
-                                    ? 'Nota pendente de sincronização'
-                                    : 'Ver nota fiscal',
-                                icon: Icon(
-                                  expense.isReceiptPending
-                                      ? Icons.cloud_upload_outlined
-                                      : Icons.receipt_long_rounded,
-                                  size: 20,
-                                  color: theme.colorScheme.primary,
-                                ),
-                                onPressed: () => context.push(
-                                  '/receipt-viewer',
-                                  extra: expense,
-                                ),
-                              ),
-                            Text(
-                              CurrencyUtils.formatCents(
-                                expense.totalAmountInCents,
-                              ),
-                              style: theme.textTheme.titleSmall?.copyWith(
-                                fontWeight: FontWeight.bold,
-                              ),
-                            ),
-                            IconButton(
-                              tooltip: 'Excluir',
-                              icon: const Icon(Icons.delete_outline, size: 20),
-                              onPressed: () => _confirmDeleteExpense(
-                                context,
-                                ref,
-                                expense,
-                                expenses,
-                              ),
-                            ),
-                          ],
-                        ),
-                        onTap: () => context.push(
-                          '/expense-form',
-                          extra: ExpenseFormArgs(
-                            group: group,
-                            existing: expense,
-                          ),
-                        ),
-                      ),
-                    ),
-                  );
-                }),
+                      ],
+                    ],
+                  ),
+                ),
             ],
           ),
         );
