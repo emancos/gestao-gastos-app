@@ -1,5 +1,8 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import '../../features/settings/presentation/local_settings_providers.dart';
 
 /// Cores semânticas financeiras adaptadas para tema claro e escuro.
 class FinancialColors extends ThemeExtension<FinancialColors> {
@@ -317,21 +320,39 @@ class AppTheme {
 }
 
 class ThemeModeNotifier extends Notifier<ThemeMode> {
+  static const _themeModeKey = 'settings.theme_mode';
+
+  SharedPreferences? _prefs;
+
   @override
-  ThemeMode build() => ThemeMode.system;
+  ThemeMode build() {
+    try {
+      _prefs = ref.watch(sharedPreferencesProvider);
+      final saved = _prefs?.getString(_themeModeKey);
+      return switch (saved) {
+        'light' => ThemeMode.light,
+        'dark' => ThemeMode.dark,
+        'system' => ThemeMode.system,
+        _ => ThemeMode.system,
+      };
+    } catch (_) {
+      return ThemeMode.system;
+    }
+  }
 
   void setThemeMode(ThemeMode mode) {
     state = mode;
+    _prefs?.setString(_themeModeKey, mode.name);
   }
 
   void cycleThemeMode() {
     switch (state) {
       case ThemeMode.system:
-        state = ThemeMode.dark;
+        setThemeMode(ThemeMode.dark);
       case ThemeMode.dark:
-        state = ThemeMode.light;
+        setThemeMode(ThemeMode.light);
       case ThemeMode.light:
-        state = ThemeMode.system;
+        setThemeMode(ThemeMode.system);
     }
   }
 }
