@@ -15,8 +15,8 @@ class AppInfo {
       'fiscais e registro de localização.';
 
   static const String iconAssetPath = 'assets/icon/app_icon.png';
-  static const String fallbackVersion = '1.3.0';
-  static const String fallbackBuildNumber = '6';
+  static const String fallbackVersion = '1.3.1';
+  static const String fallbackBuildNumber = '7';
 
   static const List<String> highlights = [
     'Resumo mensal com metas, gráficos por categoria e previsão de gastos',
