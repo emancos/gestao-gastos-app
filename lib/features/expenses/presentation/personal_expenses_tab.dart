@@ -15,6 +15,41 @@ import 'expense_category_ui.dart';
 import 'expense_form_screen.dart';
 import 'expense_providers.dart';
 
+enum _PersonalGroupBy { month, category }
+
+const List<String> _ptBrMonths = [
+  'Janeiro',
+  'Fevereiro',
+  'Março',
+  'Abril',
+  'Maio',
+  'Junho',
+  'Julho',
+  'Agosto',
+  'Setembro',
+  'Outubro',
+  'Novembro',
+  'Dezembro',
+];
+
+class _ExpenseAccordionGroup {
+  const _ExpenseAccordionGroup({
+    required this.id,
+    required this.title,
+    required this.subtitle,
+    required this.icon,
+    required this.totalCents,
+    required this.expenses,
+  });
+
+  final String id;
+  final String title;
+  final String subtitle;
+  final IconData icon;
+  final int totalCents;
+  final List<Expense> expenses;
+}
+
 class PersonalExpensesTab extends ConsumerStatefulWidget {
   const PersonalExpensesTab({super.key});
 
@@ -26,7 +61,10 @@ class PersonalExpensesTab extends ConsumerStatefulWidget {
 class _PersonalExpensesTabState extends ConsumerState<PersonalExpensesTab> {
   final _searchController = TextEditingController();
   String _searchQuery = '';
-  String _selectedFilter = 'all'; // 'all' | 'installments' | <categoryKey>
+  String _selectedFilter = 'all'; // 'all' | 'installments'
+  _PersonalGroupBy _groupBy = _PersonalGroupBy.month;
+  String? _expandedGroupId;
+  bool _userCollapsedAll = false;
 
   @override
   void dispose() {
@@ -122,14 +160,85 @@ class _PersonalExpensesTabState extends ConsumerState<PersonalExpensesTab> {
     }
   }
 
-  String _daySectionLabel(DateTime date, DateFormat dateFormat) {
-    final now = DateTime.now();
-    final today = DateTime(now.year, now.month, now.day);
-    final target = DateTime(date.year, date.month, date.day);
-    final diff = today.difference(target).inDays;
-    if (diff == 0) return 'Hoje';
-    if (diff == 1) return 'Ontem';
-    return dateFormat.format(date);
+  List<_ExpenseAccordionGroup> _buildGroups(List<Expense> expenses) {
+    if (_groupBy == _PersonalGroupBy.month) {
+      final buckets = <String, List<Expense>>{};
+      for (final e in expenses) {
+        final key = '${e.date.year}-${e.date.month.toString().padLeft(2, '0')}';
+        buckets.putIfAbsent(key, () => []).add(e);
+      }
+
+      final sortedKeys = buckets.keys.toList()..sort((a, b) => b.compareTo(a));
+      return sortedKeys.map((key) {
+        final list = buckets[key]!;
+        final first = list.first;
+        final totalCents = list.fold<int>(
+          0,
+          (sum, item) => sum + item.totalAmountInCents,
+        );
+        final installmentsCount = list.where((e) => e.isInstallment).length;
+        final subtitleParts = <String>[
+          '${list.length} ${list.length == 1 ? 'lançamento' : 'lançamentos'}',
+          if (installmentsCount > 0)
+            '$installmentsCount ${installmentsCount == 1 ? 'parcelado' : 'parcelados'}',
+        ];
+        return _ExpenseAccordionGroup(
+          id: 'month_$key',
+          title: '${_ptBrMonths[first.date.month - 1]} ${first.date.year}',
+          subtitle: subtitleParts.join(' • '),
+          icon: Icons.calendar_month_rounded,
+          totalCents: totalCents,
+          expenses: list,
+        );
+      }).toList();
+    }
+
+    // Agrupamento por Categoria (ordenado do maior gasto para o menor).
+    final buckets = <String, List<Expense>>{};
+    for (final e in expenses) {
+      buckets.putIfAbsent(e.categoryKey, () => []).add(e);
+    }
+
+    final groups = buckets.entries.map((entry) {
+      final list = entry.value;
+      final first = list.first;
+      final totalCents = list.fold<int>(
+        0,
+        (sum, item) => sum + item.totalAmountInCents,
+      );
+      final installmentsCount = list.where((e) => e.isInstallment).length;
+      final subtitleParts = <String>[
+        '${list.length} ${list.length == 1 ? 'lançamento' : 'lançamentos'}',
+        if (installmentsCount > 0)
+          '$installmentsCount ${installmentsCount == 1 ? 'parcelado' : 'parcelados'}',
+      ];
+      return _ExpenseAccordionGroup(
+        id: 'cat_${entry.key}',
+        title: first.categoryLabel,
+        subtitle: subtitleParts.join(' • '),
+        icon: first.categoryIcon,
+        totalCents: totalCents,
+        expenses: list,
+      );
+    }).toList()..sort((a, b) => b.totalCents.compareTo(a.totalCents));
+
+    return groups;
+  }
+
+  String? _resolveExpandedGroupId(List<_ExpenseAccordionGroup> groups) {
+    if (groups.isEmpty || _userCollapsedAll) return null;
+    if (_expandedGroupId != null &&
+        groups.any((g) => g.id == _expandedGroupId)) {
+      return _expandedGroupId;
+    }
+    // No modo Por Mês, abre o mês atual se existir; caso contrário, o 1º card.
+    if (_groupBy == _PersonalGroupBy.month) {
+      final now = DateTime.now();
+      final currentId =
+          'month_${now.year}-${now.month.toString().padLeft(2, '0')}';
+      if (groups.any((g) => g.id == currentId)) return currentId;
+    }
+    return groups.first.id;
   }
 
   @override
@@ -150,29 +259,15 @@ class _PersonalExpensesTabState extends ConsumerState<PersonalExpensesTab> {
         ),
       ),
       data: (expenses) {
-        // Categorias distintas presentes para montar chips de filtro dinâmicos.
-        final categoryLabels = <String, String>{};
-        var hasInstallments = false;
-        for (final e in expenses) {
-          categoryLabels[e.categoryKey] = e.categoryLabel;
-          if (e.isInstallment) hasInstallments = true;
-        }
-
+        final hasInstallments = expenses.any((e) => e.isInstallment);
         final activeFilter =
-            (_selectedFilter == 'all' ||
-                (_selectedFilter == 'installments' && hasInstallments) ||
-                categoryLabels.containsKey(_selectedFilter))
-            ? _selectedFilter
+            (_selectedFilter == 'installments' && hasInstallments)
+            ? 'installments'
             : 'all';
 
         final query = _searchQuery.trim().toLowerCase();
         final filtered = expenses.where((e) {
           if (activeFilter == 'installments' && !e.isInstallment) return false;
-          if (activeFilter != 'all' &&
-              activeFilter != 'installments' &&
-              e.categoryKey != activeFilter) {
-            return false;
-          }
           if (query.isEmpty) return true;
           return e.title.toLowerCase().contains(query) ||
               e.categoryLabel.toLowerCase().contains(query) ||
@@ -185,12 +280,8 @@ class _PersonalExpensesTabState extends ConsumerState<PersonalExpensesTab> {
           (sum, item) => sum + item.totalAmountInCents,
         );
 
-        // Agrupa despesas filtradas por dia preservando a ordem cronológica.
-        final grouped = <String, List<Expense>>{};
-        for (final exp in filtered) {
-          final label = _daySectionLabel(exp.date, dateFormat);
-          grouped.putIfAbsent(label, () => []).add(exp);
-        }
+        final groups = _buildGroups(filtered);
+        final activeExpandedId = _resolveExpandedGroupId(groups);
 
         return Center(
           child: ConstrainedBox(
@@ -283,9 +374,30 @@ class _PersonalExpensesTabState extends ConsumerState<PersonalExpensesTab> {
                     ),
                   ),
                   const SizedBox(height: 10),
-                  SingleChildScrollView(
-                    scrollDirection: Axis.horizontal,
-                    child: Row(
+                  SegmentedButton<_PersonalGroupBy>(
+                    showSelectedIcon: false,
+                    segments: const [
+                      ButtonSegment(
+                        value: _PersonalGroupBy.month,
+                        icon: Icon(Icons.calendar_month_outlined, size: 16),
+                        label: Text('Por Mês'),
+                      ),
+                      ButtonSegment(
+                        value: _PersonalGroupBy.category,
+                        icon: Icon(Icons.category_outlined, size: 16),
+                        label: Text('Por Categoria'),
+                      ),
+                    ],
+                    selected: {_groupBy},
+                    onSelectionChanged: (sel) => setState(() {
+                      _groupBy = sel.first;
+                      _expandedGroupId = null;
+                      _userCollapsedAll = false;
+                    }),
+                  ),
+                  if (hasInstallments) ...[
+                    const SizedBox(height: 8),
+                    Row(
                       children: [
                         ChoiceChip(
                           label: const Text('Todas'),
@@ -293,28 +405,16 @@ class _PersonalExpensesTabState extends ConsumerState<PersonalExpensesTab> {
                           onSelected: (_) =>
                               setState(() => _selectedFilter = 'all'),
                         ),
-                        if (hasInstallments) ...[
-                          const SizedBox(width: 8),
-                          ChoiceChip(
-                            label: const Text('Parceladas'),
-                            selected: activeFilter == 'installments',
-                            onSelected: (_) => setState(
-                              () => _selectedFilter = 'installments',
-                            ),
-                          ),
-                        ],
-                        for (final entry in categoryLabels.entries) ...[
-                          const SizedBox(width: 8),
-                          ChoiceChip(
-                            label: Text(entry.value),
-                            selected: activeFilter == entry.key,
-                            onSelected: (_) =>
-                                setState(() => _selectedFilter = entry.key),
-                          ),
-                        ],
+                        const SizedBox(width: 8),
+                        ChoiceChip(
+                          label: const Text('Somente parceladas'),
+                          selected: activeFilter == 'installments',
+                          onSelected: (_) =>
+                              setState(() => _selectedFilter = 'installments'),
+                        ),
                       ],
                     ),
-                  ),
+                  ],
                 ],
                 const SizedBox(height: 14),
                 if (expenses.isEmpty)
@@ -346,7 +446,7 @@ class _PersonalExpensesTabState extends ConsumerState<PersonalExpensesTab> {
                       ],
                     ),
                   )
-                else if (filtered.isEmpty)
+                else if (groups.isEmpty)
                   Padding(
                     padding: const EdgeInsets.symmetric(vertical: 40),
                     child: Column(
@@ -368,38 +468,35 @@ class _PersonalExpensesTabState extends ConsumerState<PersonalExpensesTab> {
                     ),
                   )
                 else
-                  for (final section in grouped.entries) ...[
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(4, 6, 4, 8),
-                      child: Text(
-                        section.key.toUpperCase(),
-                        style: theme.textTheme.labelSmall?.copyWith(
-                          color: theme.colorScheme.onSurfaceVariant,
-                          fontWeight: FontWeight.w700,
-                          letterSpacing: 0.6,
-                        ),
+                  for (final group in groups)
+                    _AccordionGroupCard(
+                      group: group,
+                      isExpanded: activeExpandedId == group.id,
+                      groupBy: _groupBy,
+                      dateFormat: dateFormat,
+                      onToggle: () {
+                        setState(() {
+                          if (activeExpandedId == group.id) {
+                            _expandedGroupId = null;
+                            _userCollapsedAll = true;
+                          } else {
+                            _expandedGroupId = group.id;
+                            _userCollapsedAll = false;
+                          }
+                        });
+                      },
+                      onTapExpense: (expense) => context.push(
+                        '/expense-form',
+                        extra: ExpenseFormArgs(existing: expense),
                       ),
+                      onDeleteExpense: (expense) =>
+                          _confirmDelete(context, expense, expenses),
+                      onOpenReceipt: (expense) =>
+                          context.push('/receipt-viewer', extra: expense),
+                      onOpenLocation: (expense) => ref
+                          .read(locationServiceProvider)
+                          .openInMaps(expense.location!),
                     ),
-                    for (final expense in section.value)
-                      _PersonalExpenseCard(
-                        expense: expense,
-                        onTap: () => context.push(
-                          '/expense-form',
-                          extra: ExpenseFormArgs(existing: expense),
-                        ),
-                        onDelete: () =>
-                            _confirmDelete(context, expense, expenses),
-                        onOpenReceipt: expense.hasReceipt
-                            ? () =>
-                                  context.push('/receipt-viewer', extra: expense)
-                            : null,
-                        onOpenLocation: expense.hasLocation
-                            ? () => ref
-                                  .read(locationServiceProvider)
-                                  .openInMaps(expense.location!)
-                            : null,
-                      ),
-                  ],
               ],
             ),
           ),
@@ -409,9 +506,178 @@ class _PersonalExpensesTabState extends ConsumerState<PersonalExpensesTab> {
   }
 }
 
-class _PersonalExpenseCard extends StatelessWidget {
-  const _PersonalExpenseCard({
+class _AccordionGroupCard extends StatelessWidget {
+  const _AccordionGroupCard({
+    required this.group,
+    required this.isExpanded,
+    required this.groupBy,
+    required this.dateFormat,
+    required this.onToggle,
+    required this.onTapExpense,
+    required this.onDeleteExpense,
+    required this.onOpenReceipt,
+    required this.onOpenLocation,
+  });
+
+  final _ExpenseAccordionGroup group;
+  final bool isExpanded;
+  final _PersonalGroupBy groupBy;
+  final DateFormat dateFormat;
+  final VoidCallback onToggle;
+  final ValueChanged<Expense> onTapExpense;
+  final ValueChanged<Expense> onDeleteExpense;
+  final ValueChanged<Expense> onOpenReceipt;
+  final ValueChanged<Expense> onOpenLocation;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: Card(
+        clipBehavior: Clip.antiAlias,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(20),
+          side: BorderSide(
+            color: isExpanded
+                ? theme.colorScheme.primary.withValues(alpha: 0.65)
+                : theme.colorScheme.outlineVariant,
+            width: isExpanded ? 1.4 : 1,
+          ),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            InkWell(
+              onTap: onToggle,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 14,
+                  vertical: 14,
+                ),
+                child: Row(
+                  children: [
+                    Container(
+                      width: 42,
+                      height: 42,
+                      decoration: BoxDecoration(
+                        color: isExpanded
+                            ? theme.colorScheme.primaryContainer
+                            : theme.colorScheme.surfaceContainerHigh,
+                        borderRadius: BorderRadius.circular(14),
+                      ),
+                      child: Icon(
+                        group.icon,
+                        size: 20,
+                        color: isExpanded
+                            ? theme.colorScheme.onPrimaryContainer
+                            : theme.colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            group.title,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: theme.textTheme.titleSmall?.copyWith(
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            group.subtitle,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              color: theme.colorScheme.onSurfaceVariant,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Column(
+                      crossAxisAlignment: CrossAxisAlignment.end,
+                      children: [
+                        Text(
+                          CurrencyUtils.formatCents(group.totalCents),
+                          maxLines: 1,
+                          style: theme.textTheme.titleSmall?.copyWith(
+                            fontWeight: FontWeight.w800,
+                            fontFeatures: const [FontFeature.tabularFigures()],
+                          ),
+                        ),
+                        const SizedBox(height: 2),
+                        AnimatedRotation(
+                          turns: isExpanded ? 0.5 : 0.0,
+                          duration: const Duration(milliseconds: 200),
+                          child: Icon(
+                            Icons.expand_more_rounded,
+                            size: 20,
+                            color: theme.colorScheme.primary,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            AnimatedSize(
+              duration: const Duration(milliseconds: 220),
+              curve: Curves.easeInOut,
+              alignment: Alignment.topCenter,
+              child: isExpanded
+                  ? Column(
+                      children: [
+                        Divider(
+                          height: 1,
+                          color: theme.colorScheme.outlineVariant,
+                        ),
+                        for (var i = 0; i < group.expenses.length; i++) ...[
+                          if (i > 0)
+                            Divider(
+                              height: 1,
+                              indent: 14,
+                              endIndent: 14,
+                              color: theme.colorScheme.outlineVariant
+                                  .withValues(alpha: 0.6),
+                            ),
+                          _AccordionExpenseRow(
+                            expense: group.expenses[i],
+                            showCategory: groupBy == _PersonalGroupBy.month,
+                            dateFormat: dateFormat,
+                            onTap: () => onTapExpense(group.expenses[i]),
+                            onDelete: () => onDeleteExpense(group.expenses[i]),
+                            onOpenReceipt: group.expenses[i].hasReceipt
+                                ? () => onOpenReceipt(group.expenses[i])
+                                : null,
+                            onOpenLocation: group.expenses[i].hasLocation
+                                ? () => onOpenLocation(group.expenses[i])
+                                : null,
+                          ),
+                        ],
+                      ],
+                    )
+                  : const SizedBox.shrink(),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _AccordionExpenseRow extends StatelessWidget {
+  const _AccordionExpenseRow({
     required this.expense,
+    required this.showCategory,
+    required this.dateFormat,
     required this.onTap,
     required this.onDelete,
     this.onOpenReceipt,
@@ -419,6 +685,8 @@ class _PersonalExpenseCard extends StatelessWidget {
   });
 
   final Expense expense;
+  final bool showCategory;
+  final DateFormat dateFormat;
   final VoidCallback onTap;
   final VoidCallback onDelete;
   final VoidCallback? onOpenReceipt;
@@ -428,169 +696,160 @@ class _PersonalExpenseCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final metaParts = <String>[
-      expense.categoryLabel,
+      if (showCategory) expense.categoryLabel,
+      dateFormat.format(expense.date),
       if (expense.paymentMethodName != null) expense.paymentMethodName!,
     ];
 
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 10),
-      child: Card(
-        clipBehavior: Clip.antiAlias,
-        child: InkWell(
-          onTap: onTap,
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(14, 12, 8, 12),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Container(
-                  width: 42,
-                  height: 42,
-                  decoration: BoxDecoration(
-                    color: theme.colorScheme.primaryContainer,
-                    borderRadius: BorderRadius.circular(14),
-                  ),
-                  child: Icon(
-                    expense.categoryIcon,
-                    size: 20,
-                    color: theme.colorScheme.onPrimaryContainer,
-                  ),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
+    return InkWell(
+      onTap: onTap,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(14, 10, 6, 10),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Container(
+              width: 36,
+              height: 36,
+              decoration: BoxDecoration(
+                color: theme.colorScheme.surfaceContainerHigh,
+                borderRadius: BorderRadius.circular(11),
+              ),
+              child: Icon(
+                expense.categoryIcon,
+                size: 18,
+                color: theme.colorScheme.primary,
+              ),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
                     children: [
-                      Row(
-                        children: [
-                          Expanded(
-                            child: Text(
-                              expense.title,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: theme.textTheme.bodyMedium?.copyWith(
-                                fontWeight: FontWeight.w700,
-                              ),
-                            ),
+                      Expanded(
+                        child: Text(
+                          expense.title,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.textTheme.bodyMedium?.copyWith(
+                            fontWeight: FontWeight.w700,
                           ),
-                          const SizedBox(width: 8),
-                          Text(
-                            CurrencyUtils.formatCents(
-                              expense.totalAmountInCents,
-                            ),
-                            maxLines: 1,
-                            style: theme.textTheme.bodyMedium?.copyWith(
-                              fontWeight: FontWeight.w800,
-                              fontFeatures: const [
-                                FontFeature.tabularFigures(),
-                              ],
-                            ),
-                          ),
-                        ],
+                        ),
                       ),
-                      const SizedBox(height: 3),
-                      Row(
-                        children: [
-                          Expanded(
-                            child: Text(
-                              metaParts.join(' • '),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: theme.textTheme.bodySmall?.copyWith(
-                                color: theme.colorScheme.onSurfaceVariant,
-                              ),
-                            ),
-                          ),
-                          if (expense.isInstallment) ...[
-                            const SizedBox(width: 6),
-                            Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 6,
-                                vertical: 2,
-                              ),
-                              decoration: BoxDecoration(
-                                color: theme.colorScheme.secondaryContainer,
-                                borderRadius: BorderRadius.circular(8),
-                              ),
-                              child: Text(
-                                expense.installmentLabel!,
-                                style: theme.textTheme.labelSmall?.copyWith(
-                                  fontWeight: FontWeight.bold,
-                                  color: theme.colorScheme.onSecondaryContainer,
-                                ),
-                              ),
-                            ),
-                          ],
-                        ],
+                      const SizedBox(width: 8),
+                      Text(
+                        CurrencyUtils.formatCents(expense.totalAmountInCents),
+                        maxLines: 1,
+                        style: theme.textTheme.bodyMedium?.copyWith(
+                          fontWeight: FontWeight.w800,
+                          fontFeatures: const [FontFeature.tabularFigures()],
+                        ),
                       ),
-                      if (expense.hasLocation) ...[
-                        const SizedBox(height: 5),
-                        InkWell(
-                          borderRadius: BorderRadius.circular(6),
-                          onTap: onOpenLocation,
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Icon(
-                                expense.location!.isAddressPending
-                                    ? Icons.gps_fixed_rounded
-                                    : Icons.location_on_outlined,
-                                size: 14,
-                                color: theme.colorScheme.primary,
-                              ),
-                              const SizedBox(width: 4),
-                              Flexible(
-                                child: Text(
-                                  expense.location!.displayTitle,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: theme.textTheme.labelSmall?.copyWith(
-                                    color: theme.colorScheme.primary,
-                                    fontWeight: FontWeight.w600,
-                                  ),
-                                ),
-                              ),
-                            ],
+                    ],
+                  ),
+                  const SizedBox(height: 2),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          metaParts.join(' • '),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: theme.colorScheme.onSurfaceVariant,
+                          ),
+                        ),
+                      ),
+                      if (expense.isInstallment) ...[
+                        const SizedBox(width: 6),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 6,
+                            vertical: 2,
+                          ),
+                          decoration: BoxDecoration(
+                            color: theme.colorScheme.secondaryContainer,
+                            borderRadius: BorderRadius.circular(8),
+                          ),
+                          child: Text(
+                            expense.installmentLabel!,
+                            style: theme.textTheme.labelSmall?.copyWith(
+                              fontWeight: FontWeight.bold,
+                              color: theme.colorScheme.onSecondaryContainer,
+                            ),
                           ),
                         ),
                       ],
                     ],
                   ),
-                ),
-                const SizedBox(width: 4),
-                Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    if (onOpenReceipt != null)
-                      IconButton(
-                        tooltip: expense.isReceiptPending
-                            ? 'Nota pendente de sincronização'
-                            : 'Ver nota fiscal',
-                        visualDensity: VisualDensity.compact,
-                        icon: Icon(
-                          expense.isReceiptPending
-                              ? Icons.cloud_upload_outlined
-                              : Icons.receipt_long_rounded,
-                          size: 19,
-                          color: theme.colorScheme.primary,
-                        ),
-                        onPressed: onOpenReceipt,
+                  if (expense.hasLocation) ...[
+                    const SizedBox(height: 4),
+                    InkWell(
+                      borderRadius: BorderRadius.circular(6),
+                      onTap: onOpenLocation,
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            expense.location!.isAddressPending
+                                ? Icons.gps_fixed_rounded
+                                : Icons.location_on_outlined,
+                            size: 13,
+                            color: theme.colorScheme.primary,
+                          ),
+                          const SizedBox(width: 4),
+                          Flexible(
+                            child: Text(
+                              expense.location!.displayTitle,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: theme.textTheme.labelSmall?.copyWith(
+                                color: theme.colorScheme.primary,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ),
+                        ],
                       ),
-                    IconButton(
-                      tooltip: 'Excluir',
-                      visualDensity: VisualDensity.compact,
-                      icon: Icon(
-                        Icons.delete_outline,
-                        size: 19,
-                        color: theme.colorScheme.onSurfaceVariant,
-                      ),
-                      onPressed: onDelete,
                     ),
                   ],
+                ],
+              ),
+            ),
+            const SizedBox(width: 2),
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (onOpenReceipt != null)
+                  IconButton(
+                    tooltip: expense.isReceiptPending
+                        ? 'Nota pendente de sincronização'
+                        : 'Ver nota fiscal',
+                    visualDensity: VisualDensity.compact,
+                    icon: Icon(
+                      expense.isReceiptPending
+                          ? Icons.cloud_upload_outlined
+                          : Icons.receipt_long_rounded,
+                      size: 18,
+                      color: theme.colorScheme.primary,
+                    ),
+                    onPressed: onOpenReceipt,
+                  ),
+                IconButton(
+                  tooltip: 'Excluir',
+                  visualDensity: VisualDensity.compact,
+                  icon: Icon(
+                    Icons.delete_outline,
+                    size: 18,
+                    color: theme.colorScheme.onSurfaceVariant,
+                  ),
+                  onPressed: onDelete,
                 ),
               ],
             ),
-          ),
+          ],
         ),
       ),
     );
