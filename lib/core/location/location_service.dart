@@ -8,6 +8,7 @@ import 'package:http/http.dart' as http;
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../features/expenses/domain/expense_location.dart';
+import 'geo_api_config.dart';
 
 enum LocationErrorCode {
   serviceDisabled,
@@ -29,16 +30,18 @@ class LocationException implements Exception {
 }
 
 /// Serviço de geolocalização (GPS via Geolocator) e pesquisa/geocodificação
-/// usando exclusivamente OpenStreetMap Nominatim, com estratégia offline-first.
+/// usando a ContaCerta Geo API (Overture Maps + OSM Photon) com fallback
+/// automático para o OpenStreetMap Nominatim público e estratégia offline-first.
 class LocationService {
   LocationService({
     http.Client? httpClient,
     Connectivity? connectivity,
+    this._loadGeoApiConfig,
   }) : _httpClient = httpClient ?? http.Client(),
        _connectivity = connectivity ?? Connectivity();
 
   static const String _nominatimHost = 'nominatim.openstreetmap.org';
-  static const Map<String, String> _headers = {
+  static const Map<String, String> _nominatimHeaders = {
     'User-Agent': 'GestaoContasApp/1.0 (flutter-expense-tracker)',
     'Accept': 'application/json',
     'Accept-Language': 'pt-BR,pt;q=0.9',
@@ -46,6 +49,7 @@ class LocationService {
 
   final http.Client _httpClient;
   final Connectivity _connectivity;
+  final Future<GeoApiConfig?> Function()? _loadGeoApiConfig;
 
   /// Verifica se o aparelho possui alguma interface de rede ativa.
   Future<bool> hasNetworkConnection() async {
@@ -57,14 +61,31 @@ class LocationService {
     }
   }
 
+  /// Obtém silenciosamente a última coordenada conhecida do dispositivo
+  /// (sem abrir diálogo de permissão) para priorizar lojas próximas na busca.
+  Future<({double latitude, double longitude})?>
+  tryGetLastKnownCoordinates() async {
+    try {
+      final permission = await Geolocator.checkPermission();
+      if (permission != LocationPermission.always &&
+          permission != LocationPermission.whileInUse) {
+        return null;
+      }
+      final pos = await Geolocator.getLastKnownPosition();
+      if (pos == null) return null;
+      return (latitude: pos.latitude, longitude: pos.longitude);
+    } catch (_) {
+      return null;
+    }
+  }
+
   /// Captura a posição atual via GPS do dispositivo.
   ///
   /// Estratégia offline:
-  /// - O GPS funciona sem internet (incluindo fallback para a última posição
-  ///   conhecida caso o sinal de satélite demore em ambiente fechado).
-  /// - Se o aparelho estiver sem internet ou o OpenStreetMap não responder,
-  ///   retorna o `ExpenseLocation` com as coordenadas e `isAddressPending: true`
-  ///   para resolução automática assim que a conexão voltar.
+  /// - O GPS funciona sem internet (com fallback para última posição conhecida).
+  /// - Se o aparelho estiver sem internet ou a geocodificação falhar, retorna
+  ///   `ExpenseLocation` com coordenadas e `isAddressPending: true` para
+  ///   resolução automática assim que a conexão voltar.
   Future<ExpenseLocation> getCurrentLocation({
     bool requestPermissionIfNeeded = true,
   }) async {
@@ -142,8 +163,13 @@ class LocationService {
     );
   }
 
-  /// Pesquisa locais, endereços ou CEPs exclusivamente via OpenStreetMap Nominatim.
-  Future<List<ExpenseLocation>> searchPlaces(String query) async {
+  /// Pesquisa lojas, endereços ou CEPs usando a ContaCerta Geo API (Overture +
+  /// Photon OSM) quando configurada, com fallback automático para Nominatim.
+  Future<List<ExpenseLocation>> searchPlaces(
+    String query, {
+    double? biasLatitude,
+    double? biasLongitude,
+  }) async {
     final trimmed = query.trim();
     if (trimmed.length < 3) return const [];
 
@@ -152,11 +178,88 @@ class LocationService {
       throw const LocationException(
         code: LocationErrorCode.offline,
         message:
-            'Sem conexão com a internet para pesquisar no OpenStreetMap. '
+            'Sem conexão com a internet para pesquisar locais. '
             'Você pode usar sua posição atual (GPS) mesmo offline.',
       );
     }
 
+    // 1. Tenta a Geo API própria (Overture Places + OSM Photon)
+    final geoConfig = await _tryLoadGeoConfig();
+    if (geoConfig != null && geoConfig.isConfigured) {
+      final customResults = await _searchViaGeoApi(
+        config: geoConfig,
+        query: trimmed,
+        biasLatitude: biasLatitude,
+        biasLongitude: biasLongitude,
+      );
+      if (customResults != null) return customResults;
+    }
+
+    // 2. Fallback automático: OpenStreetMap Nominatim público
+    return _searchViaNominatim(trimmed);
+  }
+
+  Future<GeoApiConfig?> _tryLoadGeoConfig() async {
+    final loader = _loadGeoApiConfig;
+    if (loader == null) return null;
+    try {
+      return await loader();
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<List<ExpenseLocation>?> _searchViaGeoApi({
+    required GeoApiConfig config,
+    required String query,
+    double? biasLatitude,
+    double? biasLongitude,
+  }) async {
+    final baseUri = Uri.tryParse('${config.normalizedBaseUrl}/search');
+    if (baseUri == null) return null;
+
+    final params = <String, String>{
+      'q': query,
+      'limit': '8',
+      if (biasLatitude != null && biasLongitude != null) ...{
+        'lat': biasLatitude.toString(),
+        'lon': biasLongitude.toString(),
+      },
+    };
+    final uri = baseUri.replace(queryParameters: params);
+    final headers = <String, String>{
+      'Accept': 'application/json',
+      if (config.apiKey.isNotEmpty) 'X-Api-Key': config.apiKey,
+    };
+
+    try {
+      final response = await _httpClient
+          .get(uri, headers: headers)
+          .timeout(const Duration(seconds: 7));
+
+      if (response.statusCode != 200) return null;
+
+      final decoded = jsonDecode(response.body);
+      if (decoded is! List) return null;
+
+      final results = <ExpenseLocation>[];
+      for (final item in decoded) {
+        if (item is Map) {
+          final parsed = parseNominatimPlace(
+            Map<String, dynamic>.from(item),
+            source: ExpenseLocationSource.search,
+          );
+          if (parsed != null) results.add(parsed);
+        }
+      }
+      return results;
+    } catch (_) {
+      // Falha na Geo API -> permite fallback automático para Nominatim.
+      return null;
+    }
+  }
+
+  Future<List<ExpenseLocation>> _searchViaNominatim(String trimmed) async {
     final uri = Uri.https(_nominatimHost, '/search', {
       'q': trimmed,
       'format': 'jsonv2',
@@ -168,14 +271,14 @@ class LocationService {
 
     try {
       final response = await _httpClient
-          .get(uri, headers: _headers)
+          .get(uri, headers: _nominatimHeaders)
           .timeout(const Duration(seconds: 8));
 
       if (response.statusCode != 200) {
         throw LocationException(
           code: LocationErrorCode.searchFailed,
           message:
-              'Não foi possível consultar o OpenStreetMap (erro ${response.statusCode}).',
+              'Não foi possível consultar o serviço de mapas (erro ${response.statusCode}).',
         );
       }
 
@@ -199,37 +302,48 @@ class LocationService {
       throw const LocationException(
         code: LocationErrorCode.offline,
         message:
-            'Sem conexão com a internet para pesquisar no OpenStreetMap. '
+            'Sem conexão com a internet para pesquisar locais. '
             'Use a posição atual (GPS) para registrar offline.',
       );
     } on TimeoutException {
       throw const LocationException(
         code: LocationErrorCode.offline,
         message:
-            'A pesquisa no OpenStreetMap demorou demais. '
+            'A pesquisa de locais demorou demais. '
             'Verifique sua conexão ou use a posição atual (GPS).',
       );
     } on http.ClientException {
       throw const LocationException(
         code: LocationErrorCode.offline,
         message:
-            'Não foi possível conectar ao OpenStreetMap. '
+            'Não foi possível conectar ao serviço de mapas. '
             'Você pode usar a posição atual (GPS) mesmo offline.',
       );
     } catch (_) {
       throw const LocationException(
         code: LocationErrorCode.searchFailed,
-        message: 'Erro ao pesquisar endereços no OpenStreetMap.',
+        message: 'Erro ao pesquisar endereços.',
       );
     }
   }
 
-  /// Converte coordenadas (latitude, longitude) em endereço legível via
-  /// OpenStreetMap Nominatim `/reverse`. Retorna `null` se offline ou falhar.
+  /// Converte coordenadas (latitude, longitude) em endereço/loja legível.
+  /// Tenta primeiro a ContaCerta Geo API (que identifica também o nome da loja
+  /// em até 35m via Overture) e faz fallback automático para Nominatim público.
   Future<ExpenseLocation?> reverseGeocode(
     double latitude,
     double longitude,
   ) async {
+    final geoConfig = await _tryLoadGeoConfig();
+    if (geoConfig != null && geoConfig.isConfigured) {
+      final fromGeoApi = await _reverseViaGeoApi(
+        config: geoConfig,
+        latitude: latitude,
+        longitude: longitude,
+      );
+      if (fromGeoApi != null) return fromGeoApi;
+    }
+
     final uri = Uri.https(_nominatimHost, '/reverse', {
       'lat': latitude.toString(),
       'lon': longitude.toString(),
@@ -240,7 +354,7 @@ class LocationService {
 
     try {
       final response = await _httpClient
-          .get(uri, headers: _headers)
+          .get(uri, headers: _nominatimHeaders)
           .timeout(const Duration(seconds: 6));
 
       if (response.statusCode != 200) return null;
@@ -259,18 +373,56 @@ class LocationService {
     }
   }
 
-  /// Faz o parse de um objeto JSON retornado pelo OpenStreetMap Nominatim
-  /// (`/search` ou `/reverse`) em um [ExpenseLocation] amigável.
+  Future<ExpenseLocation?> _reverseViaGeoApi({
+    required GeoApiConfig config,
+    required double latitude,
+    required double longitude,
+  }) async {
+    final baseUri = Uri.tryParse('${config.normalizedBaseUrl}/reverse');
+    if (baseUri == null) return null;
+
+    final uri = baseUri.replace(
+      queryParameters: {
+        'lat': latitude.toString(),
+        'lon': longitude.toString(),
+      },
+    );
+    final headers = <String, String>{
+      'Accept': 'application/json',
+      if (config.apiKey.isNotEmpty) 'X-Api-Key': config.apiKey,
+    };
+
+    try {
+      final response = await _httpClient
+          .get(uri, headers: headers)
+          .timeout(const Duration(seconds: 6));
+
+      if (response.statusCode != 200) return null;
+
+      final decoded = jsonDecode(response.body);
+      if (decoded is! Map) return null;
+
+      return parseNominatimPlace(
+        Map<String, dynamic>.from(decoded),
+        source: ExpenseLocationSource.currentGps,
+        fallbackLatitude: latitude,
+        fallbackLongitude: longitude,
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Faz o parse de um objeto JSON no formato Nominatim `jsonv2` (retornado
+  /// tanto pela ContaCerta Geo API quanto pelo OpenStreetMap Nominatim).
   static ExpenseLocation? parseNominatimPlace(
     Map<String, dynamic> json, {
     required ExpenseLocationSource source,
     double? fallbackLatitude,
     double? fallbackLongitude,
   }) {
-    final lat =
-        double.tryParse('${json['lat'] ?? ''}') ?? fallbackLatitude;
-    final lng =
-        double.tryParse('${json['lon'] ?? ''}') ?? fallbackLongitude;
+    final lat = double.tryParse('${json['lat'] ?? ''}') ?? fallbackLatitude;
+    final lng = double.tryParse('${json['lon'] ?? ''}') ?? fallbackLongitude;
 
     final rawName = (json['name'] as String?)?.trim();
     final displayName = (json['display_name'] as String?)?.trim() ?? '';

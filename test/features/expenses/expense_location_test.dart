@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:gestao_contas_app/core/location/geo_api_config.dart';
 import 'package:gestao_contas_app/core/location/location_service.dart';
 import 'package:gestao_contas_app/features/expenses/domain/expense_location.dart';
 import 'package:gestao_contas_app/features/payment_methods/domain/payment_method.dart';
@@ -155,6 +156,140 @@ void main() {
 
       final result = await service.reverseGeocode(-23.5614, -46.6558);
       expect(result, isNull);
+    });
+  });
+
+  group('LocationService (ContaCerta Geo API + Fallback)', () {
+    const testConfig = GeoApiConfig(
+      baseUrl: 'https://geo-api.integrasistemas.tec.br/',
+      apiKey: 'secret-test-key',
+      enabled: true,
+    );
+
+    test('usa geo-api com X-Api-Key e proximidade lat/lon quando configurada', () async {
+      final mockClient = MockClient((request) async {
+        expect(request.url.host, 'geo-api.integrasistemas.tec.br');
+        expect(request.url.path, '/search');
+        expect(request.headers['X-Api-Key'], 'secret-test-key');
+        expect(request.url.queryParameters['q'], 'paulinos');
+        expect(request.url.queryParameters['lat'], '-6.463672');
+        expect(request.url.queryParameters['lon'], '-37.107568');
+
+        return http.Response.bytes(
+          utf8.encode(
+            jsonEncode([
+              {
+                'lat': '-6.4581',
+                'lon': '-37.0977',
+                'name': 'Supermercado Paulinos',
+                'display_name': 'Supermercado Paulinos, Caicó, RN',
+                'address': {
+                  'road': 'Av. Cel. Martiniano',
+                  'city': 'Caicó',
+                  'state': 'RN',
+                  'postcode': '59300-000',
+                },
+                'source': 'overture',
+              },
+            ]),
+          ),
+          200,
+          headers: {'content-type': 'application/json; charset=utf-8'},
+        );
+      });
+
+      final service = LocationService(
+        httpClient: mockClient,
+        connectivity: _FakeConnectivity([ConnectivityResult.wifi]),
+        loadGeoApiConfig: () async => testConfig,
+      );
+
+      final results = await service.searchPlaces(
+        'paulinos',
+        biasLatitude: -6.463672,
+        biasLongitude: -37.107568,
+      );
+
+      expect(results.length, 1);
+      expect(results.first.name, 'Supermercado Paulinos');
+      expect(results.first.address, contains('Caicó - RN'));
+    });
+
+    test('faz fallback automático para Nominatim quando geo-api retorna 502', () async {
+      final calledHosts = <String>[];
+      final mockClient = MockClient((request) async {
+        calledHosts.add(request.url.host);
+        if (request.url.host == 'geo-api.integrasistemas.tec.br') {
+          return http.Response('Bad Gateway', 502);
+        }
+        return http.Response.bytes(
+          utf8.encode(
+            jsonEncode([
+              {
+                'lat': '-6.4581',
+                'lon': '-37.0977',
+                'name': 'Caicó',
+                'display_name': 'Caicó, Rio Grande do Norte',
+                'address': {'city': 'Caicó', 'state': 'RN'},
+              },
+            ]),
+          ),
+          200,
+          headers: {'content-type': 'application/json; charset=utf-8'},
+        );
+      });
+
+      final service = LocationService(
+        httpClient: mockClient,
+        connectivity: _FakeConnectivity([ConnectivityResult.wifi]),
+        loadGeoApiConfig: () async => testConfig,
+      );
+
+      final results = await service.searchPlaces('Caicó');
+
+      expect(calledHosts, [
+        'geo-api.integrasistemas.tec.br',
+        'nominatim.openstreetmap.org',
+      ]);
+      expect(results.length, 1);
+      expect(results.first.address, contains('Caicó'));
+    });
+
+    test('reverseGeocode usa geo-api e retorna nome da loja próxima', () async {
+      final mockClient = MockClient((request) async {
+        expect(request.url.host, 'geo-api.integrasistemas.tec.br');
+        expect(request.url.path, '/reverse');
+        expect(request.headers['X-Api-Key'], 'secret-test-key');
+
+        return http.Response.bytes(
+          utf8.encode(
+            jsonEncode({
+              'lat': '-6.4581',
+              'lon': '-37.0977',
+              'name': 'Padaria Central',
+              'display_name': 'Padaria Central, Caicó, RN',
+              'address': {
+                'road': 'Rua Pedro Velho',
+                'city': 'Caicó',
+                'state': 'RN',
+              },
+            }),
+          ),
+          200,
+          headers: {'content-type': 'application/json; charset=utf-8'},
+        );
+      });
+
+      final service = LocationService(
+        httpClient: mockClient,
+        connectivity: _FakeConnectivity([ConnectivityResult.wifi]),
+        loadGeoApiConfig: () async => testConfig,
+      );
+
+      final place = await service.reverseGeocode(-6.4581, -37.0977);
+      expect(place, isNotNull);
+      expect(place!.name, 'Padaria Central');
+      expect(place.address, contains('Rua Pedro Velho'));
     });
   });
 }
