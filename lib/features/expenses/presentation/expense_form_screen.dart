@@ -796,11 +796,14 @@ class _ExpenseFormScreenState extends ConsumerState<ExpenseFormScreen> {
               : 'Nova despesa pessoal',
         ),
       ),
-      body: Form(
-        key: _formKey,
-        child: ListView(
-          padding: const EdgeInsets.fromLTRB(20, 20, 20, 32),
-          children: [
+      body: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 720),
+          child: Form(
+            key: _formKey,
+            child: ListView(
+              padding: const EdgeInsets.fromLTRB(16, 16, 16, 36),
+              children: [
             if (_isEditing && widget.existing!.isInstallment) ...[
               Card(
                 color: theme.colorScheme.secondaryContainer,
@@ -1130,6 +1133,8 @@ class _ExpenseFormScreenState extends ConsumerState<ExpenseFormScreen> {
               ),
             ),
           ],
+        ),
+          ),
         ),
       ),
     );
@@ -1790,6 +1795,12 @@ class _ExpenseFormScreenState extends ConsumerState<ExpenseFormScreen> {
                       onPressed: _isCapturingLocation
                           ? null
                           : _captureCurrentLocation,
+                      style: FilledButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 12,
+                        ),
+                      ),
                       icon: _isCapturingLocation
                           ? const SizedBox(
                               width: 16,
@@ -1797,8 +1808,14 @@ class _ExpenseFormScreenState extends ConsumerState<ExpenseFormScreen> {
                               child: CircularProgressIndicator(strokeWidth: 2),
                             )
                           : const Icon(Icons.my_location_rounded, size: 18),
-                      label: Text(
-                        _isCapturingLocation ? 'Buscando GPS...' : 'Posição atual',
+                      label: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: Text(
+                          _isCapturingLocation
+                              ? 'Buscando GPS...'
+                              : 'Posição atual',
+                          maxLines: 1,
+                        ),
                       ),
                     ),
                   ),
@@ -1806,8 +1823,17 @@ class _ExpenseFormScreenState extends ConsumerState<ExpenseFormScreen> {
                   Expanded(
                     child: OutlinedButton.icon(
                       onPressed: _openLocationPicker,
+                      style: OutlinedButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 12,
+                        ),
+                      ),
                       icon: const Icon(Icons.search_rounded, size: 18),
-                      label: const Text('Pesquisar local'),
+                      label: const FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: Text('Pesquisar local', maxLines: 1),
+                      ),
                     ),
                   ),
                 ],
