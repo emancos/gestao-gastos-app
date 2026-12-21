@@ -101,27 +101,36 @@ curl -H "X-Api-Key: SUA_CHAVE" \
 
 ---
 
-## 4. Expor com HTTPS (Exemplo Nginx + Rate Limit)
+## 4. Expor com HTTPS via Nginx Proxy Manager (ou Nginx)
 
-Como a `geo-api` escuta apenas em `127.0.0.1:8090`, coloque seu Nginx ou Caddy com SSL (Let's Encrypt) na frente:
+Se você usa **Nginx Proxy Manager (NPM)** em Docker na mesma VPS:
+1. No `docker-compose.yml`, certifique-se de que a porta da `geo-api` aceita o tráfego interno do Docker (`"${GEO_API_PORT:-8090}:8000"`, mantendo a porta `8090` fechada no firewall/Security List da Oracle).
+2. No painel do NPM (**Proxy Hosts → Add Proxy Host**):
+   - **Domain Names**: `geo-api.integrasistemas.tec.br`
+   - **Scheme**: `http`
+   - **Forward Hostname / IP**: IP da gateway Docker (ex.: `172.27.0.1`) ou `contacerta-geo-api` (se estiverem na mesma rede Docker)
+   - **Forward Port**: `8090` (ou `8000` se na mesma rede Docker)
+   - **SSL**: Let's Encrypt + *Force SSL* + *HTTP/2*
+
+Se preferir Nginx tradicional diretamente no host:
 
 ```nginx
 limit_req_zone $binary_remote_addr zone=geo_limit:10m rate=5r/s;
 
 server {
     listen 443 ssl http2;
-    server_name geo.seudominio.com.br;
+    server_name geo-api.integrasistemas.tec.br;
 
     # Certificados Let's Encrypt / Certbot
-    ssl_certificate     /etc/letsencrypt/live/geo.seudominio.com.br/fullchain.pem;
-    ssl_certificate_key /etc/letsencrypt/live/geo.seudominio.com.br/privkey.pem;
+    ssl_certificate     /etc/letsencrypt/live/geo-api.integrasistemas.tec.br/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/geo-api.integrasistemas.tec.br/privkey.pem;
 
     location / {
         limit_req zone=geo_limit burst=15 nodelay;
         proxy_pass http://127.0.0.1:8090;
         proxy_set_header Host $host;
         proxy_set_header X-Real-IP $remote_addr;
-        proxy_read_timeout 10s;
+        proxy_read_timeout 12s;
     }
 }
 ```
@@ -134,14 +143,26 @@ server {
   ```bash
   docker stats --no-stream contacerta-geo-postgis contacerta-geo-photon contacerta-geo-api
   ```
-- **Atualização trimestral do Overture Maps**: basta atualizar `OVERTURE_RELEASE` com a release mais recente em [docs.overturemaps.org](https://docs.overturemaps.org/) e rodar:
+- **Atualização trimestral do Overture Maps** (schema v2.0+ com `taxonomy.primary` / `basic_category`, via `python:3.12-slim` + `duckdb` nativo ARM64):
   ```bash
-  OVERTURE_RELEASE=2026-03-18.0 ./scripts/import_overture_br.sh
+  OVERTURE_RELEASE=2026-12-16.0 ./scripts/import_overture_br.sh
   ```
-- **Atualização do Photon (OSM Brasil)**: apague o volume `geo_photon_data` e reinicie o container `geo-photon` de madrugada para baixar o extrato mais novo do Brasil.
+- **Atualização do Photon 1.3 (OSM Brasil — OpenSearch 3.5+)**: apague o volume `geo_photon_data` e reinicie o container `geo-photon` de madrugada para baixar o extrato mais novo em `https://download1.graphhopper.com/public/south-america/brazil/photon-db-brazil-1.0-latest.tar.bz2`.
 
 ---
 
-## 6. Como apontar o app ContaCerta para esta VPS
+## 6. Integração com o App ContaCerta (via Firestore `app_config/geo`)
 
-No arquivo `lib/core/location/location_service.dart`, basta apontar `_nominatimHost` para `geo.seudominio.com.br` (ou ler dinamicamente do Firestore em `app_config/storage`, assim como o Micro-Gateway OCI!), enviar o header `X-Api-Key` e, opcionalmente, passar `lat` e `lon` da posição atual do usuário em `/search` para priorizar lojas da cidade do usuário.
+O aplicativo já está integrado com esta API em `lib/core/location/location_service.dart` (usando busca com prioridade espacial local de 50 km + fallback automático para o OpenStreetMap Nominatim público caso a VPS fique fora do ar).
+
+Para ativar sem precisar gerar um novo APK, basta criar o documento **`app_config/geo`** no Firestore Database:
+
+```json
+{
+  "baseUrl": "https://geo-api.integrasistemas.tec.br",
+  "apiKey": "SUA_GEO_API_KEY",
+  "enabled": true
+}
+```
+
+> As regras em `firestore.rules` (`match /app_config/{docId}`) já permitem leitura apenas para usuários autenticados e bloqueiam escrita pelo app.
