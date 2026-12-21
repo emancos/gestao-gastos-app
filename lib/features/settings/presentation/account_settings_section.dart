@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:share_plus/share_plus.dart';
 
+import '../../../core/config/app_info.dart';
 import '../../account/data/account_repository.dart';
 import '../../account/presentation/account_providers.dart';
 import 'settings_section_header.dart';
@@ -33,7 +34,7 @@ class AccountSettingsSection extends ConsumerWidget {
         await SharePlus.instance.share(
           ShareParams(
             files: [for (final path in paths) XFile(path)],
-            subject: 'Exportação - Gestão de Contas',
+            subject: 'Exportação - ${AppInfo.name}',
           ),
         );
       } else {

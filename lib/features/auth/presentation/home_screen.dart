@@ -2,6 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../../core/config/app_info.dart';
 import '../../../core/location/location_providers.dart';
 import '../../../core/storage/receipt_providers.dart';
 import '../../dashboard/presentation/dashboard_tab.dart';
@@ -75,7 +76,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     final appUser = ref.watch(currentAppUserProvider).value;
     final firebaseUser = ref.watch(authStateProvider).value;
     final displayName =
-        appUser?.name ?? firebaseUser?.displayName ?? 'Gestão de Contas';
+        appUser?.name ?? firebaseUser?.displayName ?? AppInfo.name;
 
     return Scaffold(
       appBar: AppBar(
