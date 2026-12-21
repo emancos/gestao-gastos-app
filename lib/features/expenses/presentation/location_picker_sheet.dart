@@ -5,27 +5,39 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../../core/location/location_providers.dart';
 import '../../../core/location/location_service.dart';
+import '../../settings/presentation/settings_providers.dart';
 import '../domain/expense_location.dart';
 
-/// Abre o seletor de localização (GPS atual ou pesquisa no OpenStreetMap).
+/// Abre o seletor de localização (GPS atual, endereço de casa ou pesquisa).
 /// Retorna o [ExpenseLocation] escolhido ou `null` se o usuário cancelar.
 Future<ExpenseLocation?> showLocationPickerSheet(
   BuildContext context, {
   ExpenseLocation? initialLocation,
+  String title = 'Local da despesa',
+  bool showHomeShortcut = true,
 }) {
   return showModalBottomSheet<ExpenseLocation>(
     context: context,
     isScrollControlled: true,
     useSafeArea: true,
-    builder: (context) =>
-        _LocationPickerSheet(initialLocation: initialLocation),
+    builder: (context) => _LocationPickerSheet(
+      initialLocation: initialLocation,
+      title: title,
+      showHomeShortcut: showHomeShortcut,
+    ),
   );
 }
 
 class _LocationPickerSheet extends ConsumerStatefulWidget {
-  const _LocationPickerSheet({this.initialLocation});
+  const _LocationPickerSheet({
+    this.initialLocation,
+    required this.title,
+    required this.showHomeShortcut,
+  });
 
   final ExpenseLocation? initialLocation;
+  final String title;
+  final bool showHomeShortcut;
 
   @override
   ConsumerState<_LocationPickerSheet> createState() =>
@@ -35,10 +47,12 @@ class _LocationPickerSheet extends ConsumerStatefulWidget {
 class _LocationPickerSheetState extends ConsumerState<_LocationPickerSheet> {
   final _searchController = TextEditingController();
   late final TextEditingController _customNameController;
+  late final TextEditingController _manualAddressController;
 
   Timer? _debounce;
   bool _isGettingGps = false;
   bool _isSearching = false;
+  bool _showManualEntry = false;
   LocationException? _error;
   List<ExpenseLocation> _results = const [];
   ExpenseLocation? _selected;
@@ -53,6 +67,9 @@ class _LocationPickerSheetState extends ConsumerState<_LocationPickerSheet> {
     _biasLongitude = widget.initialLocation?.longitude;
     _customNameController = TextEditingController(
       text: widget.initialLocation?.name ?? '',
+    );
+    _manualAddressController = TextEditingController(
+      text: widget.initialLocation?.address ?? '',
     );
     if (_biasLatitude == null || _biasLongitude == null) {
       unawaited(_loadProximityBias());
@@ -74,6 +91,7 @@ class _LocationPickerSheetState extends ConsumerState<_LocationPickerSheet> {
     _debounce?.cancel();
     _searchController.dispose();
     _customNameController.dispose();
+    _manualAddressController.dispose();
     super.dispose();
   }
 
@@ -165,8 +183,25 @@ class _LocationPickerSheetState extends ConsumerState<_LocationPickerSheet> {
     setState(() {
       _selected = place;
       _customNameController.text = place.name ?? '';
+      _manualAddressController.text = place.address;
+      _showManualEntry = false;
       _error = null;
     });
+  }
+
+  void _applyManualAddress() {
+    final addr = _manualAddressController.text.trim();
+    if (addr.length < 4) return;
+    final name = _customNameController.text.trim();
+    final manual = ExpenseLocation(
+      name: name.isNotEmpty ? name : null,
+      address: addr,
+      latitude: _selected?.latitude ?? _biasLatitude,
+      longitude: _selected?.longitude ?? _biasLongitude,
+      source: ExpenseLocationSource.manual,
+      isAddressPending: false,
+    );
+    Navigator.pop(context, manual);
   }
 
   void _confirmSelection() {
@@ -186,6 +221,9 @@ class _LocationPickerSheetState extends ConsumerState<_LocationPickerSheet> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final bottomInset = MediaQuery.of(context).viewInsets.bottom;
+    final homeLocation = widget.showHomeShortcut
+        ? ref.watch(appSettingsProvider.select((s) => s.homeLocation))
+        : null;
 
     return Padding(
       padding: EdgeInsets.fromLTRB(20, 16, 20, 16 + bottomInset),
@@ -207,7 +245,7 @@ class _LocationPickerSheetState extends ConsumerState<_LocationPickerSheet> {
                   const SizedBox(width: 8),
                   Expanded(
                     child: Text(
-                      'Local da despesa',
+                      widget.title,
                       style: theme.textTheme.titleLarge?.copyWith(
                         fontWeight: FontWeight.bold,
                       ),
@@ -235,6 +273,26 @@ class _LocationPickerSheetState extends ConsumerState<_LocationPickerSheet> {
                       : 'Usar minha localização atual (GPS)',
                 ),
               ),
+              if (homeLocation != null) ...[
+                const SizedBox(height: 8),
+                OutlinedButton.icon(
+                  onPressed: () {
+                    setState(() {
+                      _selected = homeLocation;
+                      _customNameController.text = homeLocation.hasName
+                          ? homeLocation.name!
+                          : 'Compra online';
+                      _error = null;
+                    });
+                  },
+                  icon: const Icon(Icons.home_outlined, size: 19),
+                  label: Text(
+                    'Compra online (${homeLocation.displayTitle})',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+              ],
               const SizedBox(height: 12),
               TextField(
                 controller: _searchController,
@@ -390,6 +448,80 @@ class _LocationPickerSheetState extends ConsumerState<_LocationPickerSheet> {
                   'Nenhum local encontrado para essa pesquisa.',
                   style: theme.textTheme.bodySmall?.copyWith(
                     color: theme.colorScheme.onSurfaceVariant,
+                  ),
+                ),
+              ],
+              const SizedBox(height: 8),
+              Align(
+                alignment: Alignment.centerLeft,
+                child: TextButton.icon(
+                  style: TextButton.styleFrom(
+                    visualDensity: VisualDensity.compact,
+                    padding: const EdgeInsets.symmetric(horizontal: 6),
+                  ),
+                  onPressed: () {
+                    setState(() {
+                      _showManualEntry = !_showManualEntry;
+                      if (_showManualEntry &&
+                          _manualAddressController.text.trim().isEmpty &&
+                          _searchController.text.trim().isNotEmpty) {
+                        _manualAddressController.text =
+                            _searchController.text.trim();
+                      }
+                    });
+                  },
+                  icon: Icon(
+                    _showManualEntry ? Icons.expand_less : Icons.edit_location_alt_outlined,
+                    size: 18,
+                  ),
+                  label: Text(
+                    _showManualEntry
+                        ? 'Ocultar endereço manual'
+                        : 'Não encontrou? Informar endereço manualmente',
+                  ),
+                ),
+              ),
+              if (_showManualEntry) ...[
+                const SizedBox(height: 8),
+                Card(
+                  child: Padding(
+                    padding: const EdgeInsets.all(14),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        TextField(
+                          controller: _manualAddressController,
+                          textCapitalization: TextCapitalization.sentences,
+                          onChanged: (_) => setState(() {}),
+                          decoration: const InputDecoration(
+                            labelText: 'Endereço completo',
+                            hintText: 'Ex: Rua Exemplo, 123 - Centro, Caicó - RN',
+                            prefixIcon: Icon(Icons.home_work_outlined),
+                            isDense: true,
+                          ),
+                        ),
+                        const SizedBox(height: 10),
+                        TextField(
+                          controller: _customNameController,
+                          textCapitalization: TextCapitalization.sentences,
+                          decoration: const InputDecoration(
+                            labelText: 'Nome do local (opcional)',
+                            hintText: 'Ex: Casa, Trabalho',
+                            prefixIcon: Icon(Icons.label_outline),
+                            isDense: true,
+                          ),
+                        ),
+                        const SizedBox(height: 12),
+                        FilledButton.icon(
+                          onPressed:
+                              _manualAddressController.text.trim().length >= 4
+                              ? _applyManualAddress
+                              : null,
+                          icon: const Icon(Icons.check_rounded),
+                          label: const Text('Usar endereço informado'),
+                        ),
+                      ],
+                    ),
                   ),
                 ),
               ],

@@ -417,6 +417,37 @@ class _ExpenseFormScreenState extends ConsumerState<ExpenseFormScreen> {
     }
   }
 
+  Future<void> _useHomeLocationForOnlinePurchase() async {
+    final home = ref.read(appSettingsProvider).homeLocation;
+    if (home != null) {
+      setState(() {
+        _location = home.copyWith(
+          name: home.hasName ? home.name : 'Compra online (Casa)',
+        );
+        _locationValidationError = false;
+      });
+      return;
+    }
+
+    final picked = await showLocationPickerSheet(
+      context,
+      title: 'Definir endereço de casa',
+      showHomeShortcut: false,
+    );
+    if (picked == null || !mounted) return;
+
+    ref
+        .read(appSettingsControllerProvider.notifier)
+        .update((s) => s.copyWith(homeLocation: picked));
+
+    setState(() {
+      _location = picked.copyWith(
+        name: picked.hasName ? picked.name : 'Compra online (Casa)',
+      );
+      _locationValidationError = false;
+    });
+  }
+
   bool _isLocationRequiredFor(PaymentMethod? selectedMethod) {
     if (!ExpenseLocation.isRequiredForPaymentMethod(selectedMethod?.type)) {
       return false;
@@ -2012,6 +2043,9 @@ class _ExpenseFormScreenState extends ConsumerState<ExpenseFormScreen> {
     required ThemeData theme,
     required bool isRequired,
   }) {
+    final homeLocation = ref.watch(
+      appSettingsProvider.select((s) => s.homeLocation),
+    );
     final showError = _locationValidationError && isRequired && _location == null;
     final borderColor = showError
         ? theme.colorScheme.error
@@ -2148,6 +2182,22 @@ class _ExpenseFormScreenState extends ConsumerState<ExpenseFormScreen> {
                   ],
                 ),
               ),
+              if (homeLocation != null &&
+                  _location!.address != homeLocation.address) ...[
+                const SizedBox(height: 8),
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: TextButton.icon(
+                    style: TextButton.styleFrom(
+                      visualDensity: VisualDensity.compact,
+                      padding: const EdgeInsets.symmetric(horizontal: 8),
+                    ),
+                    onPressed: _useHomeLocationForOnlinePurchase,
+                    icon: const Icon(Icons.home_outlined, size: 16),
+                    label: const Text('Usar endereço de casa (compra online)'),
+                  ),
+                ),
+              ],
             ] else ...[
               Row(
                 children: [
@@ -2198,6 +2248,27 @@ class _ExpenseFormScreenState extends ConsumerState<ExpenseFormScreen> {
                     ),
                   ),
                 ],
+              ),
+              const SizedBox(height: 8),
+              SizedBox(
+                width: double.infinity,
+                child: OutlinedButton.icon(
+                  onPressed: _useHomeLocationForOnlinePurchase,
+                  style: OutlinedButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 11,
+                    ),
+                  ),
+                  icon: const Icon(Icons.home_outlined, size: 18),
+                  label: Text(
+                    homeLocation != null
+                        ? 'Compra online • ${homeLocation.displayTitle}'
+                        : 'Compra online • Definir endereço de casa',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
               ),
               if (showError) ...[
                 const SizedBox(height: 8),
