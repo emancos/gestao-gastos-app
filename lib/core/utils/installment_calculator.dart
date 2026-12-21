@@ -58,11 +58,22 @@ class InstallmentCalculator {
     return installmentAmountInCents * installmentCount;
   }
 
+  /// Calcula a data da 1ª parcela já paga a partir da data da última parcela
+  /// paga (ex: última paga 05/12/2026 com 2 pagas -> 1ª parcela em 05/11/2026).
+  static DateTime firstPaidDate({
+    required DateTime lastPaidDate,
+    required int paidInstallmentsCount,
+  }) {
+    if (paidInstallmentsCount <= 1) return lastPaidDate;
+    return addMonthsClamped(lastPaidDate, -(paidInstallmentsCount - 1));
+  }
+
   /// Gera as parcelas mensais a partir dos [totalSplits] já validados.
   ///
-  /// Quando [paidInstallmentsCount] > 0 (parcelamento retroativo), gera apenas
-  /// as parcelas restantes (`paidInstallmentsCount + 1` até `installmentCount`),
-  /// vencendo a partir de [firstDate].
+  /// Quando [paidInstallmentsCount] > 0 (parcelamento retroativo), [firstDate]
+  /// representa a data da **última parcela já paga** (ex: 05/12/2026 para 2
+  /// pagas em 05/11 e 05/12), gerando apenas as parcelas restantes a partir do
+  /// mês seguinte (`paidInstallmentsCount + 1` em `firstDate + 1 mês`).
   static List<InstallmentPlanItem> generatePlan({
     required int totalAmountInCents,
     required int installmentCount,
@@ -131,6 +142,7 @@ class InstallmentCalculator {
     }
 
     final remainingCount = installmentCount - paidInstallmentsCount;
+    final monthShift = paidInstallmentsCount > 0 ? 1 : 0;
     return List<InstallmentPlanItem>.generate(remainingCount, (offset) {
       final index = paidInstallmentsCount + offset;
       final splits = perInstallmentSplits[index];
@@ -142,7 +154,7 @@ class InstallmentCalculator {
       return InstallmentPlanItem(
         installmentNumber: index + 1,
         installmentTotal: installmentCount,
-        dueDate: addMonthsClamped(firstDate, offset),
+        dueDate: addMonthsClamped(firstDate, offset + monthShift),
         amountInCents: installmentTotalCents,
         splits: splits,
       );

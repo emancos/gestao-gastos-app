@@ -79,7 +79,7 @@ void main() {
     );
 
     test(
-      'parcelamento retroativo gera apenas parcelas restantes (4/10 a 10/10)',
+      'parcelamento retroativo agenda próxima parcela no mês seguinte à última paga',
       () {
         final totalCents = InstallmentCalculator.totalFromInstallmentAmount(
           installmentAmountInCents: 15000, // R$ 150,00
@@ -87,23 +87,33 @@ void main() {
         );
         expect(totalCents, 150000);
 
+        // Exemplo real: 2 parcelas pagas (05/11/2026 e 05/12/2026) -> 3ª vence em 05/01/2027
+        final lastPaid = DateTime(2026, 12, 5);
+        expect(
+          InstallmentCalculator.firstPaidDate(
+            lastPaidDate: lastPaid,
+            paidInstallmentsCount: 2,
+          ),
+          DateTime(2026, 11, 5),
+        );
+
         final plan = InstallmentCalculator.generatePlan(
           totalAmountInCents: totalCents,
           installmentCount: 10,
-          paidInstallmentsCount: 3,
-          firstDate: DateTime(2026, 12, 20),
+          paidInstallmentsCount: 2,
+          firstDate: lastPaid,
           totalSplits: const {'u1': 150000},
         );
 
-        expect(plan.length, 7);
-        expect(plan.first.installmentNumber, 4);
+        expect(plan.length, 8);
+        expect(plan.first.installmentNumber, 3);
         expect(plan.first.installmentTotal, 10);
-        expect(plan.first.dueDate, DateTime(2026, 12, 20));
+        expect(plan.first.dueDate, DateTime(2027, 1, 5));
         expect(plan.last.installmentNumber, 10);
-        expect(plan.last.dueDate, DateTime(2027, 6, 20));
+        expect(plan.last.dueDate, DateTime(2027, 8, 5));
 
         final remainingSum = plan.fold<int>(0, (s, p) => s + p.amountInCents);
-        expect(remainingSum, 105000); // 7 * R$ 150,00
+        expect(remainingSum, 120000); // 8 * R$ 150,00
       },
     );
 

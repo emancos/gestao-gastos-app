@@ -1022,7 +1022,7 @@ class _ExpenseFormScreenState extends ConsumerState<ExpenseFormScreen> {
                       decoration: InputDecoration(
                         labelText: !_isEditing && _isInstallment
                             ? (_paidInstallmentsCount > 0
-                                  ? 'Parcela ${_paidInstallmentsCount + 1}/$_installmentCount'
+                                  ? 'Última paga'
                                   : '1ª parcela')
                             : 'Data',
                         contentPadding: const EdgeInsets.symmetric(
@@ -1470,7 +1470,8 @@ class _ExpenseFormScreenState extends ConsumerState<ExpenseFormScreen> {
                               Text(
                                 _paidInstallmentsCount == 0
                                     ? 'Lançar todas as $_installmentCount parcelas'
-                                    : 'Começar na parcela ${_paidInstallmentsCount + 1}/$_installmentCount',
+                                    : 'Última paga em ${_dateFormat.format(_selectedDate)} · '
+                                          'próxima (${_paidInstallmentsCount + 1}/$_installmentCount) no mês seguinte',
                                 style: theme.textTheme.bodySmall?.copyWith(
                                   color: theme.colorScheme.onSurfaceVariant,
                                 ),
@@ -1630,9 +1631,20 @@ class _ExpenseFormScreenState extends ConsumerState<ExpenseFormScreen> {
                           ],
                         ),
                         const Divider(height: 14),
+                        Text(
+                          _paidInstallmentsCount == 1
+                              ? 'Paga (1/$_installmentCount): ${_dateFormat.format(_selectedDate)}'
+                              : 'Pagas (1/$_installmentCount a $_paidInstallmentsCount/$_installmentCount): '
+                                    '${_dateFormat.format(InstallmentCalculator.firstPaidDate(lastPaidDate: _selectedDate, paidInstallmentsCount: _paidInstallmentsCount))} '
+                                    'a ${_dateFormat.format(_selectedDate)}',
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: positiveColor,
+                          ),
+                        ),
+                        const SizedBox(height: 4),
                       ],
                       Text(
-                        'Parcela ${previewPlan.first.installmentNumber}/${previewPlan.first.installmentTotal}: '
+                        'Próxima (${previewPlan.first.installmentNumber}/${previewPlan.first.installmentTotal}): '
                         '${CurrencyUtils.formatCents(previewPlan.first.amountInCents)} em ${_dateFormat.format(previewPlan.first.dueDate)}'
                         '\nÚltima (${previewPlan.last.installmentNumber}/${previewPlan.last.installmentTotal}): '
                         '${CurrencyUtils.formatCents(previewPlan.last.amountInCents)} em ${_dateFormat.format(previewPlan.last.dueDate)}',
