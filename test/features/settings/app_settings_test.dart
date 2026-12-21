@@ -2,6 +2,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:gestao_contas_app/core/utils/split_calculator.dart';
 import 'package:gestao_contas_app/features/expenses/domain/custom_expense_category.dart';
 import 'package:gestao_contas_app/features/expenses/domain/expense.dart';
+import 'package:gestao_contas_app/features/expenses/domain/expense_location.dart';
 import 'package:gestao_contas_app/features/settings/domain/app_settings.dart';
 
 void main() {
@@ -102,6 +103,25 @@ void main() {
       expect(switchedToBuiltIn.defaultCategory, ExpenseCategory.food);
       expect(switchedToBuiltIn.defaultCustomCategoryId, isNull);
       expect(switchedToBuiltIn.defaultCategoryKey, 'food');
+    });
+
+    test('persiste e limpa endereço de casa (homeLocation)', () {
+      const home = ExpenseLocation(
+        name: 'Casa',
+        address: 'Rua Exemplo, 123, Caicó - RN, 59300-000',
+        postalCode: '59300-000',
+        latitude: -6.4581,
+        longitude: -37.0977,
+        source: ExpenseLocationSource.search,
+      );
+
+      final original = const AppSettings().copyWith(homeLocation: home);
+      final restored = AppSettings.fromMap(original.toMap());
+
+      expect(restored.homeLocation, home);
+
+      final cleared = restored.copyWith(clearHomeLocation: true);
+      expect(cleared.homeLocation, isNull);
     });
   });
 }

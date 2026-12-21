@@ -10,6 +10,7 @@ import '../../../core/utils/split_calculator.dart';
 import '../../auth/presentation/auth_providers.dart';
 import '../../expenses/domain/expense.dart';
 import '../../expenses/presentation/expense_category_ui.dart';
+import '../../expenses/presentation/location_picker_sheet.dart';
 import '../../payment_methods/presentation/payment_method_providers.dart';
 import '../../notifications/presentation/notification_providers.dart';
 import '../../security/presentation/app_lock_providers.dart';
@@ -641,6 +642,36 @@ class _ExpenseDefaultsSection extends ConsumerWidget {
           ),
           trailing: const Icon(Icons.chevron_right_rounded),
           onTap: () => context.push('/expense-categories'),
+        ),
+        ListTile(
+          leading: const Icon(Icons.home_outlined),
+          title: const Text('Endereço de casa (compras online)'),
+          subtitle: Text(
+            settings.homeLocation?.displayLabel ??
+                'Não definido · usado como atalho para compras pela internet',
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+          ),
+          trailing: settings.homeLocation != null
+              ? IconButton(
+                  tooltip: 'Remover endereço de casa',
+                  icon: const Icon(Icons.close, size: 18),
+                  onPressed: () => controller.update(
+                    (s) => s.copyWith(clearHomeLocation: true),
+                  ),
+                )
+              : const Icon(Icons.chevron_right_rounded),
+          onTap: () async {
+            final picked = await showLocationPickerSheet(
+              context,
+              initialLocation: settings.homeLocation,
+              title: 'Endereço de casa',
+              showHomeShortcut: false,
+            );
+            if (picked != null) {
+              controller.update((s) => s.copyWith(homeLocation: picked));
+            }
+          },
         ),
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
