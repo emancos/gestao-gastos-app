@@ -1,6 +1,8 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:gestao_contas_app/core/utils/installment_calculator.dart';
 import 'package:gestao_contas_app/core/utils/split_calculator.dart';
+import 'package:gestao_contas_app/features/expenses/domain/expense.dart';
+import 'package:gestao_contas_app/features/expenses/presentation/expense_form_screen.dart';
 
 void main() {
   group('InstallmentCalculator', () {
@@ -125,5 +127,98 @@ void main() {
       expect(AmountExpressionEvaluator.evaluateToCents('10 / 0'), isNull);
       expect(AmountExpressionEvaluator.evaluateToCents('abc'), isNull);
     });
+
+    test(
+      'buildEditedInstallmentSiblings atualiza todas as parcelas preservando recibos e ajustando datas',
+      () {
+        final p1 = Expense(
+          id: 'e1',
+          ownerId: 'u1',
+          title: 'TV Antiga',
+          category: ExpenseCategory.shopping,
+          totalAmountInCents: 10000,
+          date: DateTime(2026, 12, 5),
+          paidByUserId: 'u1',
+          installmentGroupId: 'grp1',
+          installmentNumber: 1,
+          installmentTotal: 3,
+          purchaseTotalInCents: 30000,
+          splitType: SplitType.equal,
+          splits: const {'u1': 10000},
+          receiptStorageKey: 'receipts/e1.jpg',
+          receiptStatus: 'synced',
+        );
+        final p2 = Expense(
+          id: 'e2',
+          ownerId: 'u1',
+          title: 'TV Antiga',
+          category: ExpenseCategory.shopping,
+          totalAmountInCents: 10000,
+          date: DateTime(2027, 1, 5),
+          paidByUserId: 'u1',
+          installmentGroupId: 'grp1',
+          installmentNumber: 2,
+          installmentTotal: 3,
+          purchaseTotalInCents: 30000,
+          splitType: SplitType.equal,
+          splits: const {'u1': 10000},
+        );
+        final p3 = Expense(
+          id: 'e3',
+          ownerId: 'u1',
+          title: 'TV Antiga',
+          category: ExpenseCategory.shopping,
+          totalAmountInCents: 10000,
+          date: DateTime(2027, 2, 5),
+          paidByUserId: 'u1',
+          installmentGroupId: 'grp1',
+          installmentNumber: 3,
+          installmentTotal: 3,
+          purchaseTotalInCents: 30000,
+          splitType: SplitType.equal,
+          splits: const {'u1': 10000},
+        );
+
+        // Edita a 2ª parcela mudando título, valor (120,00) e dia (de 5 para 10)
+        final editedP2 = Expense(
+          id: 'e2',
+          ownerId: 'u1',
+          title: 'Smart TV 55"',
+          category: ExpenseCategory.leisure,
+          totalAmountInCents: 12000,
+          date: DateTime(2027, 1, 10),
+          paidByUserId: 'u1',
+          installmentGroupId: 'grp1',
+          installmentNumber: 2,
+          installmentTotal: 3,
+          purchaseTotalInCents: 30000,
+          splitType: SplitType.equal,
+          splits: const {'u1': 12000},
+        );
+
+        final updated = buildEditedInstallmentSiblings(
+          editedCurrent: editedP2,
+          siblings: [p1, p2, p3],
+        );
+
+        expect(updated.length, 3);
+        expect(updated.every((e) => e.title == 'Smart TV 55"'), isTrue);
+        expect(
+          updated.every((e) => e.category == ExpenseCategory.leisure),
+          isTrue,
+        );
+        expect(updated.every((e) => e.totalAmountInCents == 12000), isTrue);
+        expect(updated.every((e) => e.purchaseTotalInCents == 36000), isTrue);
+
+        // Datas ajustadas relativamente à parcela 2 (dia 10)
+        expect(updated[0].date, DateTime(2026, 12, 10));
+        expect(updated[1].date, DateTime(2027, 1, 10));
+        expect(updated[2].date, DateTime(2027, 2, 10));
+
+        // Recibo da parcela 1 preservado intacto
+        expect(updated[0].receiptStorageKey, 'receipts/e1.jpg');
+        expect(updated[0].receiptStatus, 'synced');
+      },
+    );
   });
 }

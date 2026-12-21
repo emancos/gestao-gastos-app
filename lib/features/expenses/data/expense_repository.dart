@@ -83,6 +83,27 @@ class ExpenseRepository {
     unawaited(batch.commit());
   }
 
+  /// Atualiza em lote todas as parcelas de uma compra (Offline-First),
+  /// preservando o `createdAt` original de cada parcela.
+  void updateExpensesBatch({required List<Expense> expenses}) {
+    if (expenses.isEmpty) return;
+
+    final batch = _firestore.batch();
+    for (final expense in expenses) {
+      final collection = expense.groupId != null
+          ? _groupCollection(expense.groupId!)
+          : _personalCollection(expense.ownerId);
+
+      batch.set(
+        collection.doc(expense.id),
+        expense.toMap(isNew: false),
+        SetOptions(merge: true),
+      );
+    }
+
+    unawaited(batch.commit());
+  }
+
   void updateReceiptStatus({
     required String ownerId,
     required String expenseId,

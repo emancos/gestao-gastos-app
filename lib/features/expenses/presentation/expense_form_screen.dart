@@ -33,6 +33,98 @@ import 'expense_category_ui.dart';
 import 'expense_providers.dart';
 import 'location_picker_sheet.dart';
 
+/// Aplica as alterações de [editedCurrent] em todas as parcelas irmãs de uma
+/// compra parcelada, ajustando a data de cada parcela relativamente à parcela
+/// editada e preservando os anexos de recibo das demais parcelas.
+List<Expense> buildEditedInstallmentSiblings({
+  required Expense editedCurrent,
+  required List<Expense> siblings,
+}) {
+  final baseNumber = editedCurrent.installmentNumber ?? 1;
+  final updatedPurchaseTotal = editedCurrent.installmentTotal != null
+      ? editedCurrent.totalAmountInCents * editedCurrent.installmentTotal!
+      : editedCurrent.purchaseTotalInCents;
+
+  return siblings.map((sibling) {
+    if (sibling.id == editedCurrent.id) {
+      return Expense(
+        id: editedCurrent.id,
+        groupId: editedCurrent.groupId,
+        ownerId: editedCurrent.ownerId,
+        title: editedCurrent.title,
+        category: editedCurrent.category,
+        customCategoryId: editedCurrent.customCategoryId,
+        customCategoryName: editedCurrent.customCategoryName,
+        customCategoryIconKey: editedCurrent.customCategoryIconKey,
+        customCategoryColorKey: editedCurrent.customCategoryColorKey,
+        totalAmountInCents: editedCurrent.totalAmountInCents,
+        date: editedCurrent.date,
+        paidByUserId: editedCurrent.paidByUserId,
+        paymentMethodId: editedCurrent.paymentMethodId,
+        paymentMethodName: editedCurrent.paymentMethodName,
+        paymentMethodType: editedCurrent.paymentMethodType,
+        paymentMethodOwnerId: editedCurrent.paymentMethodOwnerId,
+        paymentMethodOwnerName: editedCurrent.paymentMethodOwnerName,
+        installmentGroupId: editedCurrent.installmentGroupId,
+        installmentNumber: editedCurrent.installmentNumber,
+        installmentTotal: editedCurrent.installmentTotal,
+        purchaseTotalInCents: updatedPurchaseTotal,
+        splitType: editedCurrent.splitType,
+        splits: editedCurrent.splits,
+        notes: editedCurrent.notes,
+        location: editedCurrent.location,
+        receiptStorageKey: editedCurrent.receiptStorageKey,
+        receiptFileName: editedCurrent.receiptFileName,
+        receiptMimeType: editedCurrent.receiptMimeType,
+        receiptLocalPath: editedCurrent.receiptLocalPath,
+        receiptStatus: editedCurrent.receiptStatus,
+        createdAt: sibling.createdAt,
+      );
+    }
+
+    final monthDiff = (sibling.installmentNumber ?? baseNumber) - baseNumber;
+    final shiftedDate = InstallmentCalculator.addMonthsClamped(
+      editedCurrent.date,
+      monthDiff,
+    );
+
+    return Expense(
+      id: sibling.id,
+      groupId: sibling.groupId,
+      ownerId: sibling.ownerId,
+      title: editedCurrent.title,
+      category: editedCurrent.category,
+      customCategoryId: editedCurrent.customCategoryId,
+      customCategoryName: editedCurrent.customCategoryName,
+      customCategoryIconKey: editedCurrent.customCategoryIconKey,
+      customCategoryColorKey: editedCurrent.customCategoryColorKey,
+      totalAmountInCents: editedCurrent.totalAmountInCents,
+      date: shiftedDate,
+      paidByUserId: editedCurrent.paidByUserId,
+      paymentMethodId: editedCurrent.paymentMethodId,
+      paymentMethodName: editedCurrent.paymentMethodName,
+      paymentMethodType: editedCurrent.paymentMethodType,
+      paymentMethodOwnerId: editedCurrent.paymentMethodOwnerId,
+      paymentMethodOwnerName: editedCurrent.paymentMethodOwnerName,
+      installmentGroupId: sibling.installmentGroupId,
+      installmentNumber: sibling.installmentNumber,
+      installmentTotal: sibling.installmentTotal,
+      purchaseTotalInCents: updatedPurchaseTotal,
+      splitType: editedCurrent.splitType,
+      splits: editedCurrent.splits,
+      notes: editedCurrent.notes,
+      location: editedCurrent.location,
+      // Preserva a nota fiscal original das demais parcelas.
+      receiptStorageKey: sibling.receiptStorageKey,
+      receiptFileName: sibling.receiptFileName,
+      receiptMimeType: sibling.receiptMimeType,
+      receiptLocalPath: sibling.receiptLocalPath,
+      receiptStatus: sibling.receiptStatus,
+      createdAt: sibling.createdAt,
+    );
+  }).toList();
+}
+
 class ExpenseFormArgs {
   const ExpenseFormArgs({this.group, this.existing});
 
@@ -66,6 +158,9 @@ class _ExpenseFormScreenState extends ConsumerState<ExpenseFormScreen> {
   CustomExpenseCategory? _selectedCustomCategory;
   late DateTime _selectedDate;
   String? _selectedPaymentMethodId;
+  bool _userManuallyPickedDate = false;
+  bool _appliedInitialCardDueDate = false;
+  String? _autoDueDateCardName;
 
   String get _selectedCategoryKey =>
       _selectedCustomCategory?.id ?? _category.name;
@@ -340,8 +435,23 @@ class _ExpenseFormScreenState extends ConsumerState<ExpenseFormScreen> {
       lastDate: DateTime(2100),
     );
     if (picked != null) {
-      setState(() => _selectedDate = picked);
+      setState(() {
+        _selectedDate = picked;
+        _userManuallyPickedDate = true;
+        _autoDueDateCardName = null;
+      });
     }
+  }
+
+  void _applyCardDueDateIfApplicable(PaymentMethod? method) {
+    if (_isEditing || _isGroup || _userManuallyPickedDate) return;
+    final dueDate = method?.nextDueDateForPurchase(DateTime.now());
+    if (dueDate == null) {
+      _autoDueDateCardName = null;
+      return;
+    }
+    _selectedDate = dueDate;
+    _autoDueDateCardName = method!.name;
   }
 
   Future<void> _pickReceipt(
@@ -541,7 +651,7 @@ class _ExpenseFormScreenState extends ConsumerState<ExpenseFormScreen> {
     }
   }
 
-  void _save(List<PaymentMethod> availableMethods) {
+  Future<void> _save(List<PaymentMethod> availableMethods) async {
     if (!_formKey.currentState!.validate()) return;
 
     final currentUser = ref.read(authStateProvider).value;
@@ -819,25 +929,102 @@ class _ExpenseFormScreenState extends ConsumerState<ExpenseFormScreen> {
       receiptStatus: receiptStatus,
     );
 
-    expenseRepo.saveExpense(expense: expense, isNew: !_isEditing);
+    // Se está editando uma compra parcelada com outras parcelas vinculadas,
+    // pergunta se aplica só nesta parcela ou em todas (mesmo padrão da exclusão).
+    var applyToAllInstallments = false;
+    List<Expense> siblingInstallments = const [];
+    if (_isEditing &&
+        widget.existing!.isInstallment &&
+        widget.existing!.installmentGroupId != null) {
+      final allExpenses = _isGroup
+          ? (ref.read(groupExpensesProvider(widget.group!.id)).value ??
+                const <Expense>[])
+          : (ref.read(personalExpensesProvider).value ?? const <Expense>[]);
 
-    if (_location != null &&
-        _location!.isAddressPending &&
-        _location!.hasCoordinates) {
-      unawaited(
-        ref
-            .read(locationAddressSyncServiceProvider)
-            .enqueue(
+      siblingInstallments = allExpenses
+          .where(
+            (e) => e.installmentGroupId == widget.existing!.installmentGroupId,
+          )
+          .toList();
+
+      if (siblingInstallments.length > 1) {
+        final choice = await showDialog<String>(
+          context: context,
+          builder: (context) => AlertDialog(
+            title: const Text('Editar compra parcelada'),
+            content: Text(
+              '"${widget.existing!.title}" (${widget.existing!.installmentLabel}) faz parte de uma compra parcelada.\n\n'
+              'Deseja aplicar as alterações só nesta parcela ou em todas as ${siblingInstallments.length} parcelas?',
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(context),
+                child: const Text('Cancelar'),
+              ),
+              TextButton(
+                onPressed: () => Navigator.pop(context, 'single'),
+                child: const Text('Só esta parcela'),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(context, 'all'),
+                child: Text('Todas (${siblingInstallments.length})'),
+              ),
+            ],
+          ),
+        );
+
+        if (choice == null || !mounted) return;
+        applyToAllInstallments = choice == 'all';
+      }
+    }
+
+    if (applyToAllInstallments) {
+      final updatedSiblings = buildEditedInstallmentSiblings(
+        editedCurrent: expense,
+        siblings: siblingInstallments,
+      );
+      expenseRepo.updateExpensesBatch(expenses: updatedSiblings);
+
+      if (_location != null &&
+          _location!.isAddressPending &&
+          _location!.hasCoordinates) {
+        final locationSync = ref.read(locationAddressSyncServiceProvider);
+        for (final sibling in updatedSiblings) {
+          unawaited(
+            locationSync.enqueue(
               PendingLocationResolution(
-                expenseId: expenseId,
-                ownerId: ownerId,
-                groupId: widget.group?.id,
+                expenseId: sibling.id,
+                ownerId: sibling.ownerId,
+                groupId: sibling.groupId,
                 latitude: _location!.latitude!,
                 longitude: _location!.longitude!,
                 customName: _location!.name,
               ),
             ),
-      );
+          );
+        }
+      }
+    } else {
+      expenseRepo.saveExpense(expense: expense, isNew: !_isEditing);
+
+      if (_location != null &&
+          _location!.isAddressPending &&
+          _location!.hasCoordinates) {
+        unawaited(
+          ref
+              .read(locationAddressSyncServiceProvider)
+              .enqueue(
+                PendingLocationResolution(
+                  expenseId: expenseId,
+                  ownerId: ownerId,
+                  groupId: widget.group?.id,
+                  latitude: _location!.latitude!,
+                  longitude: _location!.longitude!,
+                  customName: _location!.name,
+                ),
+              ),
+        );
+      }
     }
 
     if (_newPickedReceipt != null && receiptStorageKey != null) {
@@ -892,6 +1079,28 @@ class _ExpenseFormScreenState extends ConsumerState<ExpenseFormScreen> {
       if (m.id == validPaymentMethodId) {
         selectedPaymentMethod = m;
         break;
+      }
+    }
+
+    // Ao abrir uma nova despesa pessoal com cartão padrão já configurado,
+    // aplica automaticamente a data de vencimento dele uma única vez.
+    if (!_isEditing &&
+        !_isGroup &&
+        !_appliedInitialCardDueDate &&
+        !_userManuallyPickedDate &&
+        selectedPaymentMethod != null) {
+      _appliedInitialCardDueDate = true;
+      final dueDate = selectedPaymentMethod.nextDueDateForPurchase(
+        DateTime.now(),
+      );
+      if (dueDate != null) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted || _userManuallyPickedDate) return;
+          setState(() {
+            _selectedDate = dueDate;
+            _autoDueDateCardName = selectedPaymentMethod!.name;
+          });
+        });
       }
     }
     final isLocationRequired = _isLocationRequiredFor(selectedPaymentMethod);
@@ -1221,10 +1430,22 @@ class _ExpenseFormScreenState extends ConsumerState<ExpenseFormScreen> {
                         ),
                       ),
                     ],
-                    onChanged: (value) => setState(() {
-                      _selectedPaymentMethodId = value;
-                      _locationValidationError = false;
-                    }),
+                    onChanged: (value) {
+                      PaymentMethod? pickedMethod;
+                      if (value != null) {
+                        for (final m in paymentMethods) {
+                          if (m.id == value) {
+                            pickedMethod = m;
+                            break;
+                          }
+                        }
+                      }
+                      setState(() {
+                        _selectedPaymentMethodId = value;
+                        _locationValidationError = false;
+                        _applyCardDueDateIfApplicable(pickedMethod);
+                      });
+                    },
                   ),
                 ),
                 if (_isGroup) ...[
@@ -1246,6 +1467,28 @@ class _ExpenseFormScreenState extends ConsumerState<ExpenseFormScreen> {
                 ],
               ],
             ),
+            if (!_isGroup && _autoDueDateCardName != null) ...[
+              const SizedBox(height: 6),
+              Row(
+                children: [
+                  Icon(
+                    Icons.event_available_outlined,
+                    size: 15,
+                    color: theme.colorScheme.primary,
+                  ),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      'Data ajustada para o vencimento do cartão $_autoDueDateCardName (${_dateFormat.format(_selectedDate)}).',
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: theme.colorScheme.primary,
+                        fontWeight: FontWeight.w500,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ],
             const SizedBox(height: 16),
             _buildLocationSection(
               theme: theme,
