@@ -40,6 +40,13 @@ class AppTheme {
   static const Color _primaryBlueLight = Color(0xFF1D4ED8);
   static const Color _primaryBlueDark = Color(0xFF3B82F6);
 
+  /// Cor de destaque alternada (efeito zebra/striped) para listas de despesas e meses.
+  static Color stripeColor(Brightness brightness) {
+    return brightness == Brightness.dark
+        ? const Color(0xFF1B2E52)
+        : const Color(0xFFE3ECFA);
+  }
+
   /// Gradiente oficial da marca ContaCerta (usado no Hero Card e cabeçalhos).
   static LinearGradient heroGradient(Brightness brightness) {
     if (brightness == Brightness.dark) {
