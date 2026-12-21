@@ -1,0 +1,104 @@
+services:
+  # ---------------------------------------------------------------------------
+  # 1. PostGIS isolado para Overture Maps Places (lojas e comércios do Brasil)
+  #    Imagem oficial multi-arch com suporte nativo a linux/arm64 (Ampere A1).
+  # ---------------------------------------------------------------------------
+  geo-postgis:
+    image: imresamu/postgis:16-3.4
+    container_name: contacerta-geo-postgis
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${GEO_DB_NAME:-contacerta_geo}
+      POSTGRES_USER: ${GEO_DB_USER:-geo_user}
+      POSTGRES_PASSWORD: ${GEO_DB_PASSWORD:?Defina GEO_DB_PASSWORD no .env}
+    command:
+      - postgres
+      - -c
+      - shared_buffers=1GB
+      - -c
+      - work_mem=16MB
+      - -c
+      - maintenance_work_mem=512MB
+      - -c
+      - effective_cache_size=3GB
+      - -c
+      - max_connections=60
+    volumes:
+      - geo_postgis_data:/var/lib/postgresql/data
+      - ./init-db.sql:/docker-entrypoint-initdb.d/01-init-db.sql:ro
+      - ./data:/import:ro
+    mem_limit: 4g
+    cpus: 1.5
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${GEO_DB_USER:-geo_user} -d ${GEO_DB_NAME:-contacerta_geo}"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+    networks:
+      - geo_net
+
+  # ---------------------------------------------------------------------------
+  # 2. Photon (OSM Brasil) — busca rápida de ruas, endereços, bairros e CEPs
+  #    Usa extrato pré-compilado do Brasil para evitar horas de importação.
+  # ---------------------------------------------------------------------------
+  geo-photon:
+    build:
+      context: ./photon
+      dockerfile: Dockerfile
+    container_name: contacerta-geo-photon
+    restart: unless-stopped
+    environment:
+      JAVA_OPTS: "-Xms2g -Xmx4g"
+      PHOTON_COUNTRY_CODE: "br"
+    volumes:
+      - geo_photon_data:/photon/photon_data
+    mem_limit: 5g
+    cpus: 1.5
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf 'http://localhost:2322/api?q=paulista&limit=1' >/dev/null || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 10
+      start_period: 900s
+    networks:
+      - geo_net
+
+  # ---------------------------------------------------------------------------
+  # 3. API Gateway Unificada (Overture Places + OSM Photon)
+  #    Retorna JSON compatível com o LocationService do ContaCerta.
+  # ---------------------------------------------------------------------------
+  geo-api:
+    build:
+      context: ./api
+      dockerfile: Dockerfile
+    container_name: contacerta-geo-api
+    restart: unless-stopped
+    depends_on:
+      geo-postgis:
+        condition: service_healthy
+      geo-photon:
+        condition: service_started
+    environment:
+      GEO_DB_HOST: geo-postgis
+      GEO_DB_PORT: 5432
+      GEO_DB_NAME: ${GEO_DB_NAME:-contacerta_geo}
+      GEO_DB_USER: ${GEO_DB_USER:-geo_user}
+      GEO_DB_PASSWORD: ${GEO_DB_PASSWORD:?Defina GEO_DB_PASSWORD no .env}
+      PHOTON_URL: http://geo-photon:2322
+      GEO_API_KEY: ${GEO_API_KEY:-}
+      REDIS_URL: ${REDIS_URL:-}
+      CACHE_TTL_SECONDS: ${CACHE_TTL_SECONDS:-86400}
+    ports:
+      - "127.0.0.1:${GEO_API_PORT:-8090}:8000"
+    mem_limit: 512m
+    cpus: 1.0
+    networks:
+      - geo_net
+
+volumes:
+  geo_postgis_data:
+  geo_photon_data:
+
+networks:
+  geo_net:
+    driver: bridge
