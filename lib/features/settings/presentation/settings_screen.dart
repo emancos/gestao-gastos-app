@@ -7,6 +7,7 @@ import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/currency_utils.dart';
 import '../../../core/utils/financial_period.dart';
 import '../../../core/utils/split_calculator.dart';
+import '../../auth/presentation/auth_providers.dart';
 import '../../expenses/domain/expense.dart';
 import '../../expenses/presentation/expense_category_ui.dart';
 import '../../payment_methods/presentation/payment_method_providers.dart';
@@ -20,7 +21,7 @@ import 'local_settings_providers.dart';
 import 'settings_providers.dart';
 import 'settings_section_header.dart';
 
-/// Tela de Configurações. Cada fase acrescenta novas seções aqui.
+/// Tela de Configurações.
 class SettingsScreen extends ConsumerWidget {
   const SettingsScreen({super.key});
 
@@ -28,18 +29,120 @@ class SettingsScreen extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     return Scaffold(
       appBar: AppBar(title: const Text('Configurações')),
-      body: ListView(
-        padding: const EdgeInsets.only(bottom: 32),
-        children: const [
-          _FinanceSection(),
-          _ExpenseDefaultsSection(),
-          _AppearanceSection(),
-          _NotificationsSection(),
-          _ReceiptsSection(),
-          _PrivacySection(),
-          AccountSettingsSection(),
-          AboutSettingsSection(),
-        ],
+      body: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 720),
+          child: ListView(
+            padding: const EdgeInsets.fromLTRB(0, 8, 0, 36),
+            children: const [
+              _ProfileHeaderCard(),
+              _FinanceSection(),
+              _ExpenseDefaultsSection(),
+              _AppearanceSection(),
+              _NotificationsSection(),
+              _ReceiptsSection(),
+              _PrivacySection(),
+              AccountSettingsSection(),
+              AboutSettingsSection(),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _ProfileHeaderCard extends ConsumerWidget {
+  const _ProfileHeaderCard();
+
+  String _initials(String name) {
+    final parts = name
+        .trim()
+        .split(RegExp(r'\s+'))
+        .where((p) => p.isNotEmpty)
+        .toList();
+    if (parts.isEmpty) return '?';
+    if (parts.length == 1) return parts.first[0].toUpperCase();
+    return '${parts.first[0]}${parts.last[0]}'.toUpperCase();
+  }
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final theme = Theme.of(context);
+    final appUser = ref.watch(currentAppUserProvider).value;
+    final firebaseUser = ref.watch(authStateProvider).value;
+    final name = appUser?.name ?? firebaseUser?.displayName ?? 'Sua conta';
+    final email = appUser?.email ?? firebaseUser?.email ?? '';
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+      child: Card(
+        child: Padding(
+          padding: const EdgeInsets.all(14),
+          child: Row(
+            children: [
+              Container(
+                width: 48,
+                height: 48,
+                decoration: BoxDecoration(
+                  gradient: AppTheme.heroGradient(theme.brightness),
+                  borderRadius: BorderRadius.circular(16),
+                ),
+                alignment: Alignment.center,
+                child: Text(
+                  _initials(name),
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 16,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.titleSmall?.copyWith(
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    if (email.isNotEmpty) ...[
+                      const SizedBox(height: 2),
+                      Text(
+                        email,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: theme.colorScheme.onSurfaceVariant,
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+              const SizedBox(width: 8),
+              OutlinedButton.icon(
+                style: OutlinedButton.styleFrom(
+                  visualDensity: VisualDensity.compact,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 8,
+                  ),
+                ),
+                onPressed: () async {
+                  await ref.read(authRepositoryProvider).signOut();
+                },
+                icon: const Icon(Icons.logout_rounded, size: 16),
+                label: const Text('Sair'),
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }
