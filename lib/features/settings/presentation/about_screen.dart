@@ -184,7 +184,7 @@ class AboutScreen extends ConsumerWidget {
                 const ListTile(
                   leading: Icon(Icons.public_rounded),
                   title: Text('Dados de mapas e endereços'),
-                  subtitle: Text('© OpenStreetMap contributors (Nominatim)'),
+                  subtitle: Text('© OpenStreetMap contributors • Overture Maps'),
                 ),
                 const Divider(height: 1),
                 ListTile(

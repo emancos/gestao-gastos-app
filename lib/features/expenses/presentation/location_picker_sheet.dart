@@ -42,14 +42,31 @@ class _LocationPickerSheetState extends ConsumerState<_LocationPickerSheet> {
   LocationException? _error;
   List<ExpenseLocation> _results = const [];
   ExpenseLocation? _selected;
+  double? _biasLatitude;
+  double? _biasLongitude;
 
   @override
   void initState() {
     super.initState();
     _selected = widget.initialLocation;
+    _biasLatitude = widget.initialLocation?.latitude;
+    _biasLongitude = widget.initialLocation?.longitude;
     _customNameController = TextEditingController(
       text: widget.initialLocation?.name ?? '',
     );
+    if (_biasLatitude == null || _biasLongitude == null) {
+      unawaited(_loadProximityBias());
+    }
+  }
+
+  Future<void> _loadProximityBias() async {
+    final coords = await ref
+        .read(locationServiceProvider)
+        .tryGetLastKnownCoordinates();
+    if (coords != null && mounted) {
+      _biasLatitude = coords.latitude;
+      _biasLongitude = coords.longitude;
+    }
   }
 
   @override
@@ -74,6 +91,8 @@ class _LocationPickerSheetState extends ConsumerState<_LocationPickerSheet> {
       if (!mounted) return;
       setState(() {
         _selected = location;
+        _biasLatitude = location.latitude ?? _biasLatitude;
+        _biasLongitude = location.longitude ?? _biasLongitude;
         _customNameController.text = location.name ?? '';
       });
     } on LocationException catch (e) {
@@ -120,7 +139,13 @@ class _LocationPickerSheetState extends ConsumerState<_LocationPickerSheet> {
     });
 
     try {
-      final places = await ref.read(locationServiceProvider).searchPlaces(query);
+      final places = await ref
+          .read(locationServiceProvider)
+          .searchPlaces(
+            query,
+            biasLatitude: _biasLatitude,
+            biasLongitude: _biasLongitude,
+          );
       if (!mounted) return;
       setState(() {
         _results = places;
@@ -222,8 +247,8 @@ class _LocationPickerSheetState extends ConsumerState<_LocationPickerSheet> {
                   }
                 },
                 decoration: InputDecoration(
-                  labelText: 'Pesquisar no OpenStreetMap',
-                  hintText: 'Nome do local, endereço ou CEP',
+                  labelText: 'Pesquisar loja, endereço ou CEP',
+                  hintText: 'Ex: Supermercado, Av. Paulista ou CEP',
                   prefixIcon: const Icon(Icons.search_rounded),
                   suffixIcon: _isSearching
                       ? const Padding(
@@ -306,7 +331,7 @@ class _LocationPickerSheetState extends ConsumerState<_LocationPickerSheet> {
               if (_results.isNotEmpty) ...[
                 const SizedBox(height: 12),
                 Text(
-                  'Resultados do OpenStreetMap',
+                  'Resultados encontrados',
                   style: theme.textTheme.labelLarge?.copyWith(
                     color: theme.colorScheme.onSurfaceVariant,
                   ),
@@ -362,7 +387,7 @@ class _LocationPickerSheetState extends ConsumerState<_LocationPickerSheet> {
                   _error == null) ...[
                 const SizedBox(height: 12),
                 Text(
-                  'Nenhum local encontrado no OpenStreetMap para essa pesquisa.',
+                  'Nenhum local encontrado para essa pesquisa.',
                   style: theme.textTheme.bodySmall?.copyWith(
                     color: theme.colorScheme.onSurfaceVariant,
                   ),
