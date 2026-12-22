@@ -9,6 +9,7 @@ import '../../features/auth/presentation/home_screen.dart';
 import '../../features/auth/presentation/login_screen.dart';
 import '../../features/auth/presentation/register_screen.dart';
 import '../../features/expenses/domain/expense.dart';
+import '../../features/expenses/presentation/expense_detail_screen.dart';
 import '../../features/expenses/presentation/expense_form_screen.dart';
 import '../../features/expenses/presentation/receipt_viewer_screen.dart';
 import '../../features/finance/presentation/extra_incomes_screen.dart';
@@ -86,6 +87,13 @@ final appRouterProvider = Provider<GoRouter>((ref) {
         builder: (context, state) => GroupPaymentMethodsScreen(
           groupId: state.pathParameters['groupId']!,
         ),
+      ),
+      GoRoute(
+        path: '/expense-detail',
+        builder: (context, state) {
+          final args = state.extra as ExpenseDetailArgs;
+          return ExpenseDetailScreen(args: args);
+        },
       ),
       GoRoute(
         path: '/expense-form',
