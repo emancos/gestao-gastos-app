@@ -17,6 +17,7 @@ class AppSettings {
     this.forecastMonthsCount = 6,
     this.forecastIncludeFixed = true,
     this.forecastIncludeInstallments = true,
+    this.autoAdvanceSettledMonth = true,
     this.defaultPaymentMethodId,
     this.defaultCategory,
     this.defaultCustomCategoryId,
@@ -47,6 +48,10 @@ class AppSettings {
   final int forecastMonthsCount;
   final bool forecastIncludeFixed;
   final bool forecastIncludeInstallments;
+
+  /// Avança o Dashboard automaticamente para o próximo mês em aberto quando
+  /// todas as contas (individuais + fixas) do mês atual estão quitadas.
+  final bool autoAdvanceSettledMonth;
 
   /// Padrões do formulário de nova despesa.
   final String? defaultPaymentMethodId;
@@ -87,6 +92,7 @@ class AppSettings {
     int? forecastMonthsCount,
     bool? forecastIncludeFixed,
     bool? forecastIncludeInstallments,
+    bool? autoAdvanceSettledMonth,
     String? defaultPaymentMethodId,
     bool clearDefaultPaymentMethod = false,
     ExpenseCategory? defaultCategory,
@@ -117,6 +123,8 @@ class AppSettings {
       forecastIncludeFixed: forecastIncludeFixed ?? this.forecastIncludeFixed,
       forecastIncludeInstallments:
           forecastIncludeInstallments ?? this.forecastIncludeInstallments,
+      autoAdvanceSettledMonth:
+          autoAdvanceSettledMonth ?? this.autoAdvanceSettledMonth,
       defaultPaymentMethodId: clearDefaultPaymentMethod
           ? null
           : (defaultPaymentMethodId ?? this.defaultPaymentMethodId),
@@ -191,6 +199,8 @@ class AppSettings {
       forecastIncludeFixed: (data['forecastIncludeFixed'] as bool?) ?? true,
       forecastIncludeInstallments:
           (data['forecastIncludeInstallments'] as bool?) ?? true,
+      autoAdvanceSettledMonth:
+          (data['autoAdvanceSettledMonth'] as bool?) ?? true,
       defaultPaymentMethodId: data['defaultPaymentMethodId'] as String?,
       defaultCategory: rawCategory == null
           ? null
@@ -233,6 +243,7 @@ class AppSettings {
           : 6,
       'forecastIncludeFixed': forecastIncludeFixed,
       'forecastIncludeInstallments': forecastIncludeInstallments,
+      'autoAdvanceSettledMonth': autoAdvanceSettledMonth,
       'defaultPaymentMethodId': defaultPaymentMethodId,
       'defaultCategory': defaultCategory?.name,
       'defaultCustomCategoryId': defaultCustomCategoryId,

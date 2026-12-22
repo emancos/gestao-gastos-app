@@ -423,6 +423,17 @@ class _FinanceSection extends ConsumerWidget {
           trailing: const Icon(Icons.chevron_right_rounded),
           onTap: () => _pickStartDay(context, ref, startDay),
         ),
+        SwitchListTile(
+          secondary: const Icon(Icons.fast_forward_rounded),
+          title: const Text('Avançar Dashboard ao quitar o mês'),
+          subtitle: const Text(
+            'Quando todas as contas do mês atual estiverem pagas, abre automaticamente no próximo mês.',
+          ),
+          value: settings.autoAdvanceSettledMonth,
+          onChanged: (value) => controller.update(
+            (s) => s.copyWith(autoAdvanceSettledMonth: value),
+          ),
+        ),
         _CommitmentAlertTile(
           percent: settings.commitmentAlertPercent,
           onChanged: (value) => controller.update(
