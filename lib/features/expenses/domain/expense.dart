@@ -64,6 +64,8 @@ class Expense {
     this.receiptMimeType,
     this.receiptLocalPath,
     this.receiptStatus = 'none',
+    this.isPaid = false,
+    this.paidAt,
     this.createdAt,
   });
 
@@ -104,7 +106,23 @@ class Expense {
   final String? receiptMimeType;
   final String? receiptLocalPath;
   final String receiptStatus; // 'none' | 'pending_upload' | 'synced' | 'error'
+  final bool isPaid;
+  final DateTime? paidAt;
   final DateTime? createdAt;
+
+  /// Define se uma nova despesa deve nascer marcada como paga com base na forma
+  /// de pagamento: Pix, Dinheiro, Cartão de Débito e Conta Bancária (à vista)
+  /// nascem pagas; Cartão de Crédito e compras parceladas nascem em aberto.
+  static bool defaultPaidForPaymentMethod({
+    String? paymentMethodType,
+    bool isInstallment = false,
+  }) {
+    if (isInstallment) return false;
+    return paymentMethodType == 'pix' ||
+        paymentMethodType == 'cash' ||
+        paymentMethodType == 'debitCard' ||
+        paymentMethodType == 'bankAccount';
+  }
 
   bool get isGroupExpense => groupId != null;
 
@@ -145,6 +163,7 @@ class Expense {
     final data = doc.data() ?? {};
     final rawDate = data['date'];
     final rawCreatedAt = data['createdAt'];
+    final rawPaidAt = data['paidAt'];
     final rawSplits =
         (data['splits'] as Map<String, dynamic>?) ?? const <String, dynamic>{};
 
@@ -192,6 +211,8 @@ class Expense {
       receiptMimeType: data['receiptMimeType'] as String?,
       receiptLocalPath: data['receiptLocalPath'] as String?,
       receiptStatus: (data['receiptStatus'] as String?) ?? 'none',
+      isPaid: (data['isPaid'] as bool?) ?? false,
+      paidAt: rawPaidAt is Timestamp ? rawPaidAt.toDate() : null,
       createdAt: rawCreatedAt is Timestamp ? rawCreatedAt.toDate() : null,
     );
   }
@@ -227,6 +248,12 @@ class Expense {
       'receiptMimeType': receiptMimeType,
       'receiptLocalPath': receiptLocalPath,
       'receiptStatus': receiptStatus,
+      'isPaid': isPaid,
+      'paidAt': isPaid
+          ? (paidAt != null
+                ? Timestamp.fromDate(paidAt!)
+                : FieldValue.serverTimestamp())
+          : null,
       'updatedAt': FieldValue.serverTimestamp(),
       if (isNew) 'createdAt': FieldValue.serverTimestamp(),
     };

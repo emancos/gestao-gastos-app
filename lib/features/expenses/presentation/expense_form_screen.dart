@@ -78,6 +78,8 @@ List<Expense> buildEditedInstallmentSiblings({
         receiptMimeType: editedCurrent.receiptMimeType,
         receiptLocalPath: editedCurrent.receiptLocalPath,
         receiptStatus: editedCurrent.receiptStatus,
+        isPaid: editedCurrent.isPaid,
+        paidAt: editedCurrent.paidAt,
         createdAt: sibling.createdAt,
       );
     }
@@ -120,6 +122,8 @@ List<Expense> buildEditedInstallmentSiblings({
       receiptMimeType: sibling.receiptMimeType,
       receiptLocalPath: sibling.receiptLocalPath,
       receiptStatus: sibling.receiptStatus,
+      isPaid: sibling.isPaid,
+      paidAt: sibling.paidAt,
       createdAt: sibling.createdAt,
     );
   }).toList();
@@ -897,6 +901,16 @@ class _ExpenseFormScreenState extends ConsumerState<ExpenseFormScreen> {
       receiptStatus = 'none';
     }
 
+    final isPaid = _isEditing
+        ? widget.existing!.isPaid
+        : Expense.defaultPaidForPaymentMethod(
+            paymentMethodType: selectedMethod?.type.name,
+            isInstallment: false,
+          );
+    final paidAt = _isEditing
+        ? widget.existing!.paidAt
+        : (isPaid ? DateTime.now() : null);
+
     final expense = Expense(
       id: expenseId,
       groupId: widget.group?.id,
@@ -928,6 +942,8 @@ class _ExpenseFormScreenState extends ConsumerState<ExpenseFormScreen> {
       receiptMimeType: receiptMimeType,
       receiptLocalPath: receiptLocalPath,
       receiptStatus: receiptStatus,
+      isPaid: isPaid,
+      paidAt: paidAt,
     );
 
     // Se está editando uma compra parcelada com outras parcelas vinculadas,

@@ -140,6 +140,26 @@ class ExpenseRepository {
     );
   }
 
+  /// Alterna o status de quitação (Pago / Em aberto) de uma despesa (Offline-First).
+  void toggleExpensePaid({
+    required String ownerId,
+    required String expenseId,
+    required bool isPaid,
+    String? groupId,
+  }) {
+    final collection = groupId != null
+        ? _groupCollection(groupId)
+        : _personalCollection(ownerId);
+
+    unawaited(
+      collection.doc(expenseId).set({
+        'isPaid': isPaid,
+        'paidAt': isPaid ? FieldValue.serverTimestamp() : null,
+        'updatedAt': FieldValue.serverTimestamp(),
+      }, SetOptions(merge: true)),
+    );
+  }
+
   void deleteExpense({
     required String ownerId,
     required String expenseId,
