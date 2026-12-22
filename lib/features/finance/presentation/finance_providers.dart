@@ -2,11 +2,31 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../auth/presentation/auth_providers.dart';
 import '../data/finance_repository.dart';
+import '../data/monthly_closure_repository.dart';
 import '../domain/extra_income.dart';
 import '../domain/fixed_expense.dart';
+import '../domain/monthly_closure.dart';
 
 final financeRepositoryProvider = Provider<FinanceRepository>((ref) {
   return FinanceRepository();
+});
+
+final monthlyClosureRepositoryProvider = Provider<MonthlyClosureRepository>((
+  ref,
+) {
+  return MonthlyClosureRepository();
+});
+
+/// Observa o mapa de fechamentos/quitações mensais (`YYYY-MM` -> [MonthlyClosure]).
+final monthlyClosuresProvider = StreamProvider<Map<String, MonthlyClosure>>((
+  ref,
+) {
+  final user = ref.watch(authStateProvider).value;
+  if (user == null) return Stream.value(const {});
+
+  return ref
+      .watch(monthlyClosureRepositoryProvider)
+      .watchMonthlyClosures(user.uid);
 });
 
 /// Observa o salário mensal cadastrado pelo usuário em centavos (null se não definido).
