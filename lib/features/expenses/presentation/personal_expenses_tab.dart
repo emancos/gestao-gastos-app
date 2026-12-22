@@ -9,8 +9,11 @@ import '../../../core/location/location_providers.dart';
 import '../../../core/storage/receipt_providers.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/currency_utils.dart';
+import '../../../core/utils/financial_period.dart';
 import '../../auth/presentation/auth_providers.dart';
+import '../../finance/presentation/finance_providers.dart';
 import '../../settings/presentation/local_settings_providers.dart';
+import '../../settings/presentation/settings_providers.dart';
 import '../domain/expense.dart';
 import 'expense_category_ui.dart';
 import 'expense_form_screen.dart';
@@ -178,8 +181,13 @@ class _PersonalExpensesTabState extends ConsumerState<PersonalExpensesTab> {
           (sum, item) => sum + item.totalAmountInCents,
         );
         final installmentsCount = list.where((e) => e.isInstallment).length;
+        final paidCount = list.where((e) => e.isPaid).length;
         final subtitleParts = <String>[
           '${list.length} ${list.length == 1 ? 'lançamento' : 'lançamentos'}',
+          if (paidCount == list.length)
+            'Todas pagas ✓'
+          else if (paidCount > 0)
+            '$paidCount/${list.length} pagas',
           if (installmentsCount > 0)
             '$installmentsCount ${installmentsCount == 1 ? 'parcelado' : 'parcelados'}',
         ];
@@ -492,6 +500,34 @@ class _PersonalExpensesTabState extends ConsumerState<PersonalExpensesTab> {
                         '/expense-form',
                         extra: ExpenseFormArgs(existing: expense),
                       ),
+                      onTogglePaidExpense: (expense) {
+                        final user = ref.read(authStateProvider).value;
+                        if (user == null) return;
+                        final nextPaid = !expense.isPaid;
+                        ref
+                            .read(expenseRepositoryProvider)
+                            .toggleExpensePaid(
+                              ownerId: user.uid,
+                              expenseId: expense.id,
+                              isPaid: nextPaid,
+                            );
+                        if (!nextPaid) {
+                          final startDay = ref
+                              .read(appSettingsProvider)
+                              .financialMonthStartDay;
+                          final period = FinancialPeriod.currentMonth(
+                            expense.date,
+                            startDay,
+                          );
+                          ref
+                              .read(monthlyClosureRepositoryProvider)
+                              .clearManualClosure(
+                                userId: user.uid,
+                                year: period.year,
+                                month: period.month,
+                              );
+                        }
+                      },
                       onDeleteExpense: (expense) =>
                           _confirmDelete(context, expense, expenses),
                       onOpenReceipt: (expense) =>
@@ -518,6 +554,7 @@ class _AccordionGroupCard extends StatelessWidget {
     required this.dateFormat,
     required this.onToggle,
     required this.onTapExpense,
+    required this.onTogglePaidExpense,
     required this.onDeleteExpense,
     required this.onOpenReceipt,
     required this.onOpenLocation,
@@ -530,6 +567,7 @@ class _AccordionGroupCard extends StatelessWidget {
   final DateFormat dateFormat;
   final VoidCallback onToggle;
   final ValueChanged<Expense> onTapExpense;
+  final ValueChanged<Expense> onTogglePaidExpense;
   final ValueChanged<Expense> onDeleteExpense;
   final ValueChanged<Expense> onOpenReceipt;
   final ValueChanged<Expense> onOpenLocation;
@@ -667,6 +705,8 @@ class _AccordionGroupCard extends StatelessWidget {
                             showCategory: groupBy == _PersonalGroupBy.month,
                             dateFormat: dateFormat,
                             onTap: () => onTapExpense(group.expenses[i]),
+                            onTogglePaid: () =>
+                                onTogglePaidExpense(group.expenses[i]),
                             onDelete: () => onDeleteExpense(group.expenses[i]),
                             onOpenReceipt: group.expenses[i].hasReceipt
                                 ? () => onOpenReceipt(group.expenses[i])
@@ -694,6 +734,7 @@ class _AccordionExpenseRow extends StatelessWidget {
     required this.showCategory,
     required this.dateFormat,
     required this.onTap,
+    required this.onTogglePaid,
     required this.onDelete,
     this.onOpenReceipt,
     this.onOpenLocation,
@@ -704,6 +745,7 @@ class _AccordionExpenseRow extends StatelessWidget {
   final bool showCategory;
   final DateFormat dateFormat;
   final VoidCallback onTap;
+  final VoidCallback onTogglePaid;
   final VoidCallback onDelete;
   final VoidCallback? onOpenReceipt;
   final VoidCallback? onOpenLocation;
@@ -711,6 +753,10 @@ class _AccordionExpenseRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+    final successColor = isDark
+        ? const Color(0xFF34D399)
+        : const Color(0xFF059669);
     final rowBgColor = isStriped
         ? AppTheme.stripeColor(theme.brightness)
         : theme.colorScheme.surface;
@@ -725,23 +771,64 @@ class _AccordionExpenseRow extends StatelessWidget {
       child: InkWell(
         onTap: onTap,
         child: Padding(
-          padding: const EdgeInsets.fromLTRB(14, 10, 6, 10),
+          padding: const EdgeInsets.fromLTRB(10, 10, 6, 10),
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
+              Tooltip(
+                message: expense.isPaid
+                    ? 'Paga (toque para reabrir)'
+                    : 'Marcar como paga',
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(10),
+                  onTap: onTogglePaid,
+                  child: Padding(
+                    padding: const EdgeInsets.all(6),
+                    child: AnimatedContainer(
+                      duration: const Duration(milliseconds: 150),
+                      width: 22,
+                      height: 22,
+                      decoration: BoxDecoration(
+                        color: expense.isPaid
+                            ? successColor
+                            : Colors.transparent,
+                        borderRadius: BorderRadius.circular(7),
+                        border: Border.all(
+                          color: expense.isPaid
+                              ? successColor
+                              : theme.colorScheme.onSurfaceVariant,
+                          width: 2,
+                        ),
+                      ),
+                      child: expense.isPaid
+                          ? Icon(
+                              Icons.check_rounded,
+                              size: 14,
+                              color: isDark
+                                  ? const Color(0xFF052E1E)
+                                  : Colors.white,
+                            )
+                          : null,
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 4),
               Container(
-                width: 36,
-                height: 36,
+                width: 34,
+                height: 34,
                 decoration: BoxDecoration(
                   color: isStriped
                       ? theme.colorScheme.surface
                       : theme.colorScheme.surfaceContainerHigh,
-                  borderRadius: BorderRadius.circular(11),
+                  borderRadius: BorderRadius.circular(10),
                 ),
                 child: Icon(
                   expense.categoryIcon,
-                  size: 18,
-                  color: theme.colorScheme.primary,
+                  size: 17,
+                  color: expense.isPaid
+                      ? theme.colorScheme.primary.withValues(alpha: 0.55)
+                      : theme.colorScheme.primary,
                 ),
               ),
             const SizedBox(width: 10),
@@ -758,6 +845,14 @@ class _AccordionExpenseRow extends StatelessWidget {
                           overflow: TextOverflow.ellipsis,
                           style: theme.textTheme.bodyMedium?.copyWith(
                             fontWeight: FontWeight.w700,
+                            decoration: expense.isPaid
+                                ? TextDecoration.lineThrough
+                                : null,
+                            color: expense.isPaid
+                                ? theme.colorScheme.onSurface.withValues(
+                                    alpha: 0.6,
+                                  )
+                                : theme.colorScheme.onSurface,
                           ),
                         ),
                       ),
@@ -768,6 +863,11 @@ class _AccordionExpenseRow extends StatelessWidget {
                         style: theme.textTheme.bodyMedium?.copyWith(
                           fontWeight: FontWeight.w800,
                           fontFeatures: const [FontFeature.tabularFigures()],
+                          color: expense.isPaid
+                              ? theme.colorScheme.onSurface.withValues(
+                                  alpha: 0.6,
+                                )
+                              : theme.colorScheme.onSurface,
                         ),
                       ),
                     ],
