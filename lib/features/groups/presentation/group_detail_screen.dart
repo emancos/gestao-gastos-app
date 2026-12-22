@@ -70,13 +70,34 @@ class GroupDetailScreen extends ConsumerWidget {
     if (settlement != null) {
       ref.read(settlementRepositoryProvider).recordSettlement(settlement);
       if (context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              'Quitação de ${CurrencyUtils.formatCents(settlement.amountInCents)} registrada!',
+        final amountStr = CurrencyUtils.formatCents(settlement.amountInCents);
+        final toName = group.memberName(settlement.toMemberId);
+        final notePart =
+            (settlement.notes != null && settlement.notes!.trim().isNotEmpty)
+            ? ' referente a ${settlement.notes!.trim()}'
+            : '';
+        final shareText =
+            'Paguei $amountStr para $toName$notePart (Grupo ${group.name}).';
+
+        ScaffoldMessenger.of(context)
+          ..hideCurrentSnackBar()
+          ..showSnackBar(
+            SnackBar(
+              content: Text('Quitação de $amountStr registrada!'),
+              action: SnackBarAction(
+                label: 'Copiar resumo',
+                onPressed: () {
+                  Clipboard.setData(ClipboardData(text: shareText));
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(
+                      content: Text('Resumo copiado para colar no WhatsApp!'),
+                      duration: Duration(seconds: 2),
+                    ),
+                  );
+                },
+              ),
             ),
-          ),
-        );
+          );
       }
     }
   }
