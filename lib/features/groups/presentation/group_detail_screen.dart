@@ -7,13 +7,13 @@ import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../core/location/location_providers.dart';
-import '../../../core/storage/receipt_providers.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/balance_calculator.dart';
 import '../../../core/utils/currency_utils.dart';
 import '../../auth/presentation/auth_providers.dart';
 import '../../expenses/domain/expense.dart';
 import '../../expenses/presentation/expense_category_ui.dart';
+import '../../expenses/presentation/expense_detail_screen.dart';
 import '../../expenses/presentation/expense_form_screen.dart';
 import '../../expenses/presentation/expense_providers.dart';
 import '../../payment_methods/domain/payment_method.dart';
@@ -136,104 +136,6 @@ class GroupDetailScreen extends ConsumerWidget {
       ref
           .read(settlementRepositoryProvider)
           .deleteSettlement(groupId: group.id, settlementId: settlement.id);
-    }
-  }
-
-  Future<void> _confirmDeleteExpense(
-    BuildContext context,
-    WidgetRef ref,
-    Expense expense,
-    List<Expense> allGroupExpenses,
-  ) async {
-    final user = ref.read(authStateProvider).value;
-    if (user == null) return;
-
-    final syncService = ref.read(receiptSyncServiceProvider);
-    final expenseRepo = ref.read(expenseRepositoryProvider);
-
-    if (expense.isInstallment && expense.installmentGroupId != null) {
-      final siblingInstallments = allGroupExpenses
-          .where((e) => e.installmentGroupId == expense.installmentGroupId)
-          .toList();
-
-      final choice = await showDialog<String>(
-        context: context,
-        builder: (context) => AlertDialog(
-          title: const Text('Excluir compra parcelada'),
-          content: Text(
-            '"${expense.title}" (${expense.installmentLabel}) faz parte de uma compra em ${expense.installmentTotal}x.',
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(context),
-              child: const Text('Cancelar'),
-            ),
-            TextButton(
-              onPressed: () => Navigator.pop(context, 'single'),
-              child: const Text('Só esta parcela'),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.pop(context, 'all'),
-              child: Text('Todas (${siblingInstallments.length})'),
-            ),
-          ],
-        ),
-      );
-
-      if (choice == 'all') {
-        for (final item in siblingInstallments) {
-          if (item.receiptStorageKey != null &&
-              item.receiptStorageKey!.isNotEmpty) {
-            unawaited(syncService.enqueueDelete(item.receiptStorageKey!));
-          }
-        }
-        expenseRepo.deleteExpensesBatch(
-          ownerId: user.uid,
-          groupId: groupId,
-          expenseIds: siblingInstallments.map((e) => e.id).toList(),
-        );
-      } else if (choice == 'single') {
-        if (expense.receiptStorageKey != null &&
-            expense.receiptStorageKey!.isNotEmpty) {
-          unawaited(syncService.enqueueDelete(expense.receiptStorageKey!));
-        }
-        expenseRepo.deleteExpense(
-          ownerId: user.uid,
-          groupId: groupId,
-          expenseId: expense.id,
-        );
-      }
-      return;
-    }
-
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Excluir despesa'),
-        content: Text('Deseja excluir "${expense.title}" do grupo?'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: const Text('Cancelar'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: const Text('Excluir'),
-          ),
-        ],
-      ),
-    );
-
-    if (confirmed == true) {
-      if (expense.receiptStorageKey != null &&
-          expense.receiptStorageKey!.isNotEmpty) {
-        unawaited(syncService.enqueueDelete(expense.receiptStorageKey!));
-      }
-      expenseRepo.deleteExpense(
-        ownerId: user.uid,
-        groupId: groupId,
-        expenseId: expense.id,
-      );
     }
   }
 
@@ -632,10 +534,10 @@ class GroupDetailScreen extends ConsumerWidget {
                               color: rowBgColor,
                               child: InkWell(
                                 onTap: () => context.push(
-                                  '/expense-form',
-                                  extra: ExpenseFormArgs(
+                                  '/expense-detail',
+                                  extra: ExpenseDetailArgs(
+                                    expense: expense,
                                     group: group,
-                                    existing: expense,
                                   ),
                                 ),
                                 child: Padding(
@@ -814,46 +716,51 @@ class GroupDetailScreen extends ConsumerWidget {
                                       Row(
                                         mainAxisSize: MainAxisSize.min,
                                         children: [
-                                          if (expense.hasReceipt)
-                                            IconButton(
-                                              tooltip: expense.isReceiptPending
-                                                  ? 'Nota pendente de sincronização'
-                                                  : 'Ver nota fiscal',
-                                              visualDensity:
-                                                  VisualDensity.compact,
-                                              icon: Icon(
-                                                expense.isReceiptPending
-                                                    ? Icons
-                                                          .cloud_upload_outlined
-                                                    : Icons
-                                                          .receipt_long_rounded,
-                                                size: 18,
-                                                color:
-                                                    theme.colorScheme.primary,
-                                              ),
-                                              onPressed: () => context.push(
-                                                '/receipt-viewer',
-                                                extra: expense,
-                                              ),
-                                            ),
                                           IconButton(
-                                            tooltip: 'Excluir',
+                                            tooltip: 'Visualizar detalhes',
                                             visualDensity:
                                                 VisualDensity.compact,
+                                            constraints: const BoxConstraints(
+                                              minWidth: 32,
+                                              minHeight: 32,
+                                            ),
+                                            padding: EdgeInsets.zero,
                                             icon: Icon(
-                                              Icons.delete_outline,
+                                              Icons.visibility_outlined,
+                                              size: 18,
+                                              color: theme.colorScheme.primary,
+                                            ),
+                                            onPressed: () => context.push(
+                                              '/expense-detail',
+                                              extra: ExpenseDetailArgs(
+                                                expense: expense,
+                                                group: group,
+                                              ),
+                                            ),
+                                          ),
+                                          IconButton(
+                                            tooltip: 'Editar despesa',
+                                            visualDensity:
+                                                VisualDensity.compact,
+                                            constraints: const BoxConstraints(
+                                              minWidth: 32,
+                                              minHeight: 32,
+                                            ),
+                                            padding: EdgeInsets.zero,
+                                            icon: Icon(
+                                              Icons.edit_outlined,
                                               size: 18,
                                               color: theme
                                                   .colorScheme
                                                   .onSurfaceVariant,
                                             ),
-                                            onPressed: () =>
-                                                _confirmDeleteExpense(
-                                                  context,
-                                                  ref,
-                                                  expense,
-                                                  expenses,
-                                                ),
+                                            onPressed: () => context.push(
+                                              '/expense-form',
+                                              extra: ExpenseFormArgs(
+                                                group: group,
+                                                existing: expense,
+                                              ),
+                                            ),
                                           ),
                                         ],
                                       ),
