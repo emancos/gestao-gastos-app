@@ -8,6 +8,7 @@ import 'widgets/dashboard_chart_detail_sheets.dart';
 import 'widgets/dashboard_charts.dart';
 import 'widgets/dashboard_debt_cards.dart';
 import 'widgets/dashboard_overview_cards.dart';
+import 'widgets/dashboard_settlement_card.dart';
 
 /// Aba "Resumo": monta o Dashboard financeiro mensal do usuário.
 class DashboardTab extends ConsumerWidget {
@@ -53,6 +54,8 @@ class _DashboardContent extends ConsumerWidget {
             DashboardSalaryCard(summary: summary),
             const SizedBox(height: 12),
             _DashboardQuickActions(year: summary.year, month: summary.month),
+            const SizedBox(height: 12),
+            DashboardSettlementCard(summary: summary),
             const SizedBox(height: 12),
             DashboardCompositionCard(summary: summary),
             const SizedBox(height: 12),

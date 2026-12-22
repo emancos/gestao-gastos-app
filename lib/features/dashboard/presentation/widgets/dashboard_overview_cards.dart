@@ -12,6 +12,7 @@ import '../../../settings/presentation/settings_providers.dart';
 import '../dashboard_providers.dart';
 import 'dashboard_chart_detail_sheets.dart';
 import 'dashboard_charts.dart';
+import 'dashboard_settlement_card.dart';
 
 const List<String> _ptBrMonthFull = [
   'Janeiro',
@@ -37,63 +38,128 @@ class DashboardMonthSelector extends ConsumerWidget {
     final theme = Theme.of(context);
     final selected = ref.watch(selectedDashboardMonthProvider);
     final isCurrent = ref.watch(isViewingCurrentMonthProvider);
+    final autoAdvancedFrom = ref.watch(autoAdvancedFromMonthProvider);
     final notifier = ref.read(selectedDashboardMonthProvider.notifier);
     final startDay = ref.watch(
       appSettingsProvider.select((s) => s.financialMonthStartDay),
     );
+    final isDark = theme.brightness == Brightness.dark;
+    final bannerBg = isDark
+        ? const Color(0xFF10B981).withValues(alpha: 0.16)
+        : const Color(0xFFD1FAE5);
+    final bannerFg = isDark
+        ? const Color(0xFF6EE7B7)
+        : const Color(0xFF065F46);
 
     return Card(
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
-        child: Row(
-          children: [
-            IconButton(
-              tooltip: 'Mês anterior',
-              onPressed: notifier.previousMonth,
-              icon: const Icon(Icons.chevron_left_rounded),
+      clipBehavior: Clip.antiAlias,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+            child: Row(
+              children: [
+                IconButton(
+                  tooltip: 'Mês anterior',
+                  onPressed: notifier.previousMonth,
+                  icon: const Icon(Icons.chevron_left_rounded),
+                ),
+                Expanded(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        _ptBrMonthFull[selected.month - 1],
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.titleMedium?.copyWith(
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                      Text(
+                        startDay == 1
+                            ? '${selected.year}'
+                            : '${selected.year} · ${FinancialPeriod.rangeLabel(selected.year, selected.month, startDay)}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: theme.colorScheme.onSurfaceVariant,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                if (!isCurrent && autoAdvancedFrom == null)
+                  TextButton.icon(
+                    onPressed: notifier.goToCurrentMonth,
+                    style: TextButton.styleFrom(
+                      visualDensity: VisualDensity.compact,
+                      padding: const EdgeInsets.symmetric(horizontal: 8),
+                    ),
+                    icon: const Icon(Icons.today_rounded, size: 16),
+                    label: const Text('Hoje'),
+                  ),
+                IconButton(
+                  tooltip: 'Próximo mês',
+                  onPressed: notifier.nextMonth,
+                  icon: const Icon(Icons.chevron_right_rounded),
+                ),
+              ],
             ),
-            Expanded(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
+          ),
+          if (autoAdvancedFrom != null)
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+              decoration: BoxDecoration(
+                color: bannerBg,
+                border: Border(
+                  top: BorderSide(color: theme.colorScheme.outlineVariant),
+                ),
+              ),
+              child: Row(
                 children: [
-                  Text(
-                    _ptBrMonthFull[selected.month - 1],
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: theme.textTheme.titleMedium?.copyWith(
-                      fontWeight: FontWeight.bold,
+                  Icon(Icons.check_circle_rounded, size: 15, color: bannerFg),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      '${ptBrMonthFull(autoAdvancedFrom.month)} 100% quitado · Exibindo próximo mês',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.labelSmall?.copyWith(
+                        color: bannerFg,
+                        fontWeight: FontWeight.w700,
+                      ),
                     ),
                   ),
-                  Text(
-                    startDay == 1
-                        ? '${selected.year}'
-                        : '${selected.year} · ${FinancialPeriod.rangeLabel(selected.year, selected.month, startDay)}',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: theme.textTheme.bodySmall?.copyWith(
-                      color: theme.colorScheme.onSurfaceVariant,
+                  const SizedBox(width: 6),
+                  InkWell(
+                    borderRadius: BorderRadius.circular(6),
+                    onTap: () => notifier.selectMonth(
+                      autoAdvancedFrom.year,
+                      autoAdvancedFrom.month,
+                    ),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 4,
+                        vertical: 2,
+                      ),
+                      child: Text(
+                        'Ver ${ptBrMonthShort(autoAdvancedFrom.month)}',
+                        style: theme.textTheme.labelSmall?.copyWith(
+                          color: bannerFg,
+                          fontWeight: FontWeight.w800,
+                          decoration: TextDecoration.underline,
+                          decorationColor: bannerFg,
+                        ),
+                      ),
                     ),
                   ),
                 ],
               ),
             ),
-            if (!isCurrent)
-              TextButton.icon(
-                onPressed: notifier.goToCurrentMonth,
-                style: TextButton.styleFrom(
-                  visualDensity: VisualDensity.compact,
-                  padding: const EdgeInsets.symmetric(horizontal: 8),
-                ),
-                icon: const Icon(Icons.today_rounded, size: 16),
-                label: const Text('Hoje'),
-              ),
-            IconButton(
-              tooltip: 'Próximo mês',
-              onPressed: notifier.nextMonth,
-              icon: const Icon(Icons.chevron_right_rounded),
-            ),
-          ],
-        ),
+        ],
       ),
     );
   }
