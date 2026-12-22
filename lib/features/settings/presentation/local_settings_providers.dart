@@ -79,3 +79,35 @@ final localSettingsProvider =
 final hideValuesProvider = Provider<bool>((ref) {
   return ref.watch(localSettingsProvider.select((s) => s.hideValues));
 });
+
+/// Guarda localmente as chaves dos avisos de dívidas em grupo dispensados
+/// temporariamente pelo usuário (enquanto faltam mais dias que a antecedência).
+class DismissedGroupDebtAlertsNotifier extends Notifier<Set<String>> {
+  static const _storageKey = 'settings.dismissed_group_debt_alerts';
+
+  late SharedPreferences _prefs;
+
+  @override
+  Set<String> build() {
+    _prefs = ref.watch(sharedPreferencesProvider);
+    final saved = _prefs.getStringList(_storageKey) ?? const <String>[];
+    return saved.toSet();
+  }
+
+  void dismissAll(Iterable<String> keys) {
+    final next = {...state, ...keys};
+    state = next;
+    _prefs.setStringList(_storageKey, next.toList(growable: false));
+  }
+
+  void restoreAll(Iterable<String> keys) {
+    final next = state.difference(keys.toSet());
+    state = next;
+    _prefs.setStringList(_storageKey, next.toList(growable: false));
+  }
+}
+
+final dismissedGroupDebtAlertsProvider =
+    NotifierProvider<DismissedGroupDebtAlertsNotifier, Set<String>>(
+      DismissedGroupDebtAlertsNotifier.new,
+    );

@@ -1083,6 +1083,13 @@ class _NotificationsSection extends ConsumerWidget {
                 )
               : null,
         ),
+        _LeadDaysField(
+          label: 'Aviso obrigatório no Dashboard',
+          days: settings.groupDebtLeadDays,
+          onChanged: (d) => ref
+              .read(appSettingsControllerProvider.notifier)
+              .update((s) => s.copyWith(groupDebtLeadDays: d)),
+        ),
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
           child: Text(

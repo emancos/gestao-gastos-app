@@ -30,6 +30,7 @@ class AppSettings {
     this.cardDueLeadDays = 3,
     this.cardLimitAlertPercent,
     this.notifyGroupDebts = false,
+    this.groupDebtLeadDays = 3,
   });
 
   /// Valores válidos para [forecastMonthsCount].
@@ -81,6 +82,10 @@ class AppSettings {
   final int? cardLimitAlertPercent;
   final bool notifyGroupDebts;
 
+  /// Antecedência (0 a 7 dias) a partir da qual o aviso de dívida em grupo
+  /// no Dashboard não pode mais ser fechado até ser quitado.
+  final int groupDebtLeadDays;
+
   /// Fração (0.5 a 1.0) usada pelo Dashboard para o alerta de comprometimento.
   double get commitmentAlertRatio => commitmentAlertPercent / 100.0;
 
@@ -110,6 +115,7 @@ class AppSettings {
     int? cardLimitAlertPercent,
     bool clearCardLimitAlert = false,
     bool? notifyGroupDebts,
+    int? groupDebtLeadDays,
   }) {
     return AppSettings(
       financialMonthStartDay:
@@ -150,6 +156,7 @@ class AppSettings {
           ? null
           : (cardLimitAlertPercent ?? this.cardLimitAlertPercent),
       notifyGroupDebts: notifyGroupDebts ?? this.notifyGroupDebts,
+      groupDebtLeadDays: groupDebtLeadDays ?? this.groupDebtLeadDays,
     );
   }
 
@@ -226,6 +233,7 @@ class AppSettings {
           ? cardLimit.clamp(50, 100)
           : null,
       notifyGroupDebts: (data['notifyGroupDebts'] as bool?) ?? false,
+      groupDebtLeadDays: (intOf('groupDebtLeadDays') ?? 3).clamp(0, 7),
     );
   }
 
@@ -256,6 +264,7 @@ class AppSettings {
       'cardDueLeadDays': cardDueLeadDays.clamp(0, 7),
       'cardLimitAlertPercent': cardLimitAlertPercent?.clamp(50, 100),
       'notifyGroupDebts': notifyGroupDebts,
+      'groupDebtLeadDays': groupDebtLeadDays.clamp(0, 7),
     };
   }
 }
