@@ -16,10 +16,44 @@ import '../../settings/presentation/local_settings_providers.dart';
 import '../../settings/presentation/settings_providers.dart';
 import '../domain/expense.dart';
 import 'expense_category_ui.dart';
+import 'expense_detail_screen.dart';
 import 'expense_form_screen.dart';
 import 'expense_providers.dart';
 
 enum _PersonalGroupBy { month, category }
+
+enum _PersonalStatusTab { open, settled }
+
+/// Separa os meses (`YYYY-MM`) entre:
+/// - `openMonthKeys`: meses com pelo menos uma despesa em aberto, em ordem
+///   cronológica crescente (mês mais próximo em aberto no topo).
+/// - `settledMonthKeys`: meses 100% quitados, em ordem decrescente (mais
+///   recente no topo para consulta histórica).
+({List<String> openMonthKeys, List<String> settledMonthKeys})
+partitionAndSortExpenseMonths(List<Expense> expenses) {
+  final buckets = <String, List<Expense>>{};
+  for (final e in expenses) {
+    final key = '${e.date.year}-${e.date.month.toString().padLeft(2, '0')}';
+    buckets.putIfAbsent(key, () => []).add(e);
+  }
+
+  final openKeys = <String>[];
+  final settledKeys = <String>[];
+
+  for (final entry in buckets.entries) {
+    final hasOpen = entry.value.any((e) => !e.isPaid);
+    if (hasOpen) {
+      openKeys.add(entry.key);
+    } else {
+      settledKeys.add(entry.key);
+    }
+  }
+
+  openKeys.sort((a, b) => a.compareTo(b));
+  settledKeys.sort((a, b) => b.compareTo(a));
+
+  return (openMonthKeys: openKeys, settledMonthKeys: settledKeys);
+}
 
 const List<String> _ptBrMonths = [
   'Janeiro',
@@ -66,6 +100,7 @@ class _PersonalExpensesTabState extends ConsumerState<PersonalExpensesTab> {
   final _searchController = TextEditingController();
   String _searchQuery = '';
   String _selectedFilter = 'all'; // 'all' | 'installments'
+  _PersonalStatusTab _statusTab = _PersonalStatusTab.open;
   _PersonalGroupBy _groupBy = _PersonalGroupBy.month;
   String? _expandedGroupId;
   bool _userCollapsedAll = false;
@@ -164,7 +199,10 @@ class _PersonalExpensesTabState extends ConsumerState<PersonalExpensesTab> {
     }
   }
 
-  List<_ExpenseAccordionGroup> _buildGroups(List<Expense> expenses) {
+  List<_ExpenseAccordionGroup> _buildGroups(
+    List<Expense> expenses, {
+    required _PersonalStatusTab statusTab,
+  }) {
     if (_groupBy == _PersonalGroupBy.month) {
       final buckets = <String, List<Expense>>{};
       for (final e in expenses) {
@@ -172,9 +210,13 @@ class _PersonalExpensesTabState extends ConsumerState<PersonalExpensesTab> {
         buckets.putIfAbsent(key, () => []).add(e);
       }
 
-      final sortedKeys = buckets.keys.toList()..sort((a, b) => b.compareTo(a));
+      final partitioned = partitionAndSortExpenseMonths(expenses);
+      final sortedKeys = statusTab == _PersonalStatusTab.open
+          ? partitioned.openMonthKeys
+          : partitioned.settledMonthKeys;
+
       return sortedKeys.map((key) {
-        final list = buckets[key]!;
+        final list = buckets[key]!..sort((a, b) => a.date.compareTo(b.date));
         final first = list.first;
         final totalCents = list.fold<int>(
           0,
@@ -202,9 +244,17 @@ class _PersonalExpensesTabState extends ConsumerState<PersonalExpensesTab> {
       }).toList();
     }
 
-    // Agrupamento por Categoria (ordenado do maior gasto para o menor).
+    // Agrupamento por Categoria dentro da aba selecionada (Em aberto vs Quitados).
+    final partitioned = partitionAndSortExpenseMonths(expenses);
+    final allowedKeys = statusTab == _PersonalStatusTab.open
+        ? partitioned.openMonthKeys.toSet()
+        : partitioned.settledMonthKeys.toSet();
+
     final buckets = <String, List<Expense>>{};
     for (final e in expenses) {
+      final monthKey =
+          '${e.date.year}-${e.date.month.toString().padLeft(2, '0')}';
+      if (!allowedKeys.contains(monthKey)) continue;
       buckets.putIfAbsent(e.categoryKey, () => []).add(e);
     }
 
@@ -240,13 +290,8 @@ class _PersonalExpensesTabState extends ConsumerState<PersonalExpensesTab> {
         groups.any((g) => g.id == _expandedGroupId)) {
       return _expandedGroupId;
     }
-    // No modo Por Mês, abre o mês atual se existir; caso contrário, o 1º card.
-    if (_groupBy == _PersonalGroupBy.month) {
-      final now = DateTime.now();
-      final currentId =
-          'month_${now.year}-${now.month.toString().padLeft(2, '0')}';
-      if (groups.any((g) => g.id == currentId)) return currentId;
-    }
+    // Abre automaticamente o primeiro card: em "Em aberto", é o mês mais
+    // próximo com contas pendentes; em "Quitados", o mês quitado mais recente.
     return groups.first.id;
   }
 
@@ -284,12 +329,16 @@ class _PersonalExpensesTabState extends ConsumerState<PersonalExpensesTab> {
               (e.location?.displayLabel.toLowerCase().contains(query) ?? false);
         }).toList();
 
-        final filteredTotalCents = filtered.fold<int>(
+        final partitionedAll = partitionAndSortExpenseMonths(filtered);
+        final groups = _buildGroups(filtered, statusTab: _statusTab);
+        final tabExpensesCount = groups.fold<int>(
           0,
-          (sum, item) => sum + item.totalAmountInCents,
+          (sum, g) => sum + g.expenses.length,
         );
-
-        final groups = _buildGroups(filtered);
+        final filteredTotalCents = groups.fold<int>(
+          0,
+          (sum, g) => sum + g.totalCents,
+        );
         final activeExpandedId = _resolveExpandedGroupId(groups);
 
         return Center(
@@ -312,9 +361,9 @@ class _PersonalExpensesTabState extends ConsumerState<PersonalExpensesTab> {
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
                               Text(
-                                activeFilter == 'all' && query.isEmpty
-                                    ? 'Total em Contas Individuais'
-                                    : 'Total filtrado',
+                                _statusTab == _PersonalStatusTab.open
+                                    ? 'Total em Meses em Aberto'
+                                    : 'Total em Meses Quitados',
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                                 style: theme.textTheme.labelMedium?.copyWith(
@@ -350,7 +399,7 @@ class _PersonalExpensesTabState extends ConsumerState<PersonalExpensesTab> {
                             borderRadius: BorderRadius.circular(20),
                           ),
                           child: Text(
-                            '${filtered.length} ${filtered.length == 1 ? 'item' : 'itens'}',
+                            '$tabExpensesCount ${tabExpensesCount == 1 ? 'item' : 'itens'}',
                             style: theme.textTheme.labelSmall?.copyWith(
                               color: theme.colorScheme.onPrimaryContainer,
                               fontWeight: FontWeight.w700,
@@ -363,6 +412,32 @@ class _PersonalExpensesTabState extends ConsumerState<PersonalExpensesTab> {
                 ),
                 if (expenses.isNotEmpty) ...[
                   const SizedBox(height: 12),
+                  SegmentedButton<_PersonalStatusTab>(
+                    showSelectedIcon: false,
+                    segments: [
+                      ButtonSegment(
+                        value: _PersonalStatusTab.open,
+                        icon: const Icon(Icons.pending_actions_rounded, size: 16),
+                        label: Text(
+                          'Em aberto (${partitionedAll.openMonthKeys.length})',
+                        ),
+                      ),
+                      ButtonSegment(
+                        value: _PersonalStatusTab.settled,
+                        icon: const Icon(Icons.inventory_2_outlined, size: 16),
+                        label: Text(
+                          'Quitados (${partitionedAll.settledMonthKeys.length})',
+                        ),
+                      ),
+                    ],
+                    selected: {_statusTab},
+                    onSelectionChanged: (sel) => setState(() {
+                      _statusTab = sel.first;
+                      _expandedGroupId = null;
+                      _userCollapsedAll = false;
+                    }),
+                  ),
+                  const SizedBox(height: 10),
                   TextField(
                     controller: _searchController,
                     onChanged: (value) => setState(() => _searchQuery = value),
@@ -467,7 +542,9 @@ class _PersonalExpensesTabState extends ConsumerState<PersonalExpensesTab> {
                         ),
                         const SizedBox(height: 10),
                         Text(
-                          'Nenhuma despesa encontrada para esse filtro.',
+                          _statusTab == _PersonalStatusTab.open
+                              ? 'Nenhum mês com despesas em aberto!'
+                              : 'Nenhum mês 100% quitado ainda.',
                           textAlign: TextAlign.center,
                           style: theme.textTheme.bodyMedium?.copyWith(
                             color: theme.colorScheme.onSurfaceVariant,
@@ -496,7 +573,11 @@ class _PersonalExpensesTabState extends ConsumerState<PersonalExpensesTab> {
                           }
                         });
                       },
-                      onTapExpense: (expense) => context.push(
+                      onViewExpense: (expense) => context.push(
+                        '/expense-detail',
+                        extra: ExpenseDetailArgs(expense: expense),
+                      ),
+                      onEditExpense: (expense) => context.push(
                         '/expense-form',
                         extra: ExpenseFormArgs(existing: expense),
                       ),
@@ -553,7 +634,8 @@ class _AccordionGroupCard extends StatelessWidget {
     required this.groupBy,
     required this.dateFormat,
     required this.onToggle,
-    required this.onTapExpense,
+    required this.onViewExpense,
+    required this.onEditExpense,
     required this.onTogglePaidExpense,
     required this.onDeleteExpense,
     required this.onOpenReceipt,
@@ -566,7 +648,8 @@ class _AccordionGroupCard extends StatelessWidget {
   final _PersonalGroupBy groupBy;
   final DateFormat dateFormat;
   final VoidCallback onToggle;
-  final ValueChanged<Expense> onTapExpense;
+  final ValueChanged<Expense> onViewExpense;
+  final ValueChanged<Expense> onEditExpense;
   final ValueChanged<Expense> onTogglePaidExpense;
   final ValueChanged<Expense> onDeleteExpense;
   final ValueChanged<Expense> onOpenReceipt;
@@ -704,7 +787,8 @@ class _AccordionGroupCard extends StatelessWidget {
                             isStriped: i.isOdd,
                             showCategory: groupBy == _PersonalGroupBy.month,
                             dateFormat: dateFormat,
-                            onTap: () => onTapExpense(group.expenses[i]),
+                            onView: () => onViewExpense(group.expenses[i]),
+                            onEdit: () => onEditExpense(group.expenses[i]),
                             onTogglePaid: () =>
                                 onTogglePaidExpense(group.expenses[i]),
                             onDelete: () => onDeleteExpense(group.expenses[i]),
@@ -733,7 +817,8 @@ class _AccordionExpenseRow extends StatelessWidget {
     required this.isStriped,
     required this.showCategory,
     required this.dateFormat,
-    required this.onTap,
+    required this.onView,
+    required this.onEdit,
     required this.onTogglePaid,
     required this.onDelete,
     this.onOpenReceipt,
@@ -744,7 +829,8 @@ class _AccordionExpenseRow extends StatelessWidget {
   final bool isStriped;
   final bool showCategory;
   final DateFormat dateFormat;
-  final VoidCallback onTap;
+  final VoidCallback onView;
+  final VoidCallback onEdit;
   final VoidCallback onTogglePaid;
   final VoidCallback onDelete;
   final VoidCallback? onOpenReceipt;
@@ -769,7 +855,7 @@ class _AccordionExpenseRow extends StatelessWidget {
     return Material(
       color: rowBgColor,
       child: InkWell(
-        onTap: onTap,
+        onTap: onView,
         child: Padding(
           padding: const EdgeInsets.fromLTRB(10, 10, 6, 10),
           child: Row(
@@ -945,30 +1031,35 @@ class _AccordionExpenseRow extends StatelessWidget {
             Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                if (onOpenReceipt != null)
-                  IconButton(
-                    tooltip: expense.isReceiptPending
-                        ? 'Nota pendente de sincronização'
-                        : 'Ver nota fiscal',
-                    visualDensity: VisualDensity.compact,
-                    icon: Icon(
-                      expense.isReceiptPending
-                          ? Icons.cloud_upload_outlined
-                          : Icons.receipt_long_rounded,
-                      size: 18,
-                      color: theme.colorScheme.primary,
-                    ),
-                    onPressed: onOpenReceipt,
-                  ),
                 IconButton(
-                  tooltip: 'Excluir',
+                  tooltip: 'Visualizar detalhes',
                   visualDensity: VisualDensity.compact,
+                  constraints: const BoxConstraints(
+                    minWidth: 32,
+                    minHeight: 32,
+                  ),
+                  padding: EdgeInsets.zero,
                   icon: Icon(
-                    Icons.delete_outline,
+                    Icons.visibility_outlined,
+                    size: 18,
+                    color: theme.colorScheme.primary,
+                  ),
+                  onPressed: onView,
+                ),
+                IconButton(
+                  tooltip: 'Editar despesa',
+                  visualDensity: VisualDensity.compact,
+                  constraints: const BoxConstraints(
+                    minWidth: 32,
+                    minHeight: 32,
+                  ),
+                  padding: EdgeInsets.zero,
+                  icon: Icon(
+                    Icons.edit_outlined,
                     size: 18,
                     color: theme.colorScheme.onSurfaceVariant,
                   ),
-                  onPressed: onDelete,
+                  onPressed: onEdit,
                 ),
               ],
             ),
