@@ -138,6 +138,58 @@ class PendingGroupDebt {
   final bool iOwe;
 }
 
+/// Item individual de dívida em grupo devido até o mês selecionado (parcela ou pagamento único).
+class MonthlyGroupDebtItem {
+  const MonthlyGroupDebtItem({
+    required this.groupId,
+    required this.groupName,
+    required this.expenseId,
+    required this.title,
+    required this.creditorId,
+    required this.creditorName,
+    required this.dueDate,
+    required this.amountDueInCents,
+    required this.isInstallment,
+    this.installmentLabel,
+    this.purchaseTotalInCents,
+  });
+
+  final String groupId;
+  final String groupName;
+  final String expenseId;
+  final String title;
+  final String creditorId;
+  final String creditorName;
+  final DateTime dueDate;
+
+  /// Valor ainda em aberto desta parcela/despesa para o usuário atual.
+  final int amountDueInCents;
+  final bool isInstallment;
+  final String? installmentLabel;
+  final int? purchaseTotalInCents;
+
+  String get alertKey => '${groupId}_$expenseId';
+
+  String get paymentTypeLabel =>
+      isInstallment && installmentLabel != null
+      ? 'Parcela $installmentLabel'
+      : 'Pagamento único';
+
+  /// Diferença em dias inteiros entre hoje (00:00) e a data de vencimento (00:00).
+  /// Negativo = vencido; 0 = vence hoje; positivo = dias restantes.
+  int daysUntilDue(DateTime today) {
+    final todayDate = DateTime(today.year, today.month, today.day);
+    final targetDate = DateTime(dueDate.year, dueDate.month, dueDate.day);
+    return targetDate.difference(todayDate).inDays;
+  }
+
+  /// Pode ser fechado com `X` apenas enquanto faltam MAIS dias do que a
+  /// antecedência configurada (ex.: `leadDays = 3` -> pode fechar com 4+ dias;
+  /// com 3, 2, 1, 0 ou vencido fica travado até quitar).
+  bool canDismiss(DateTime today, int leadDays) =>
+      daysUntilDue(today) > leadDays;
+}
+
 class MonthlyInstallmentSummaryItem {
   const MonthlyInstallmentSummaryItem({
     required this.expense,
@@ -169,6 +221,8 @@ class DashboardSummary {
     required this.categoryTotals,
     required this.monthlyForecast,
     required this.pendingGroupDebts,
+    this.monthlyPendingGroupDebts = const [],
+    this.monthlyGroupDebtItems = const [],
     this.extraIncomeInCents = 0,
     this.extraIncomesCount = 0,
     this.monthlySavingsGoalInCents,
@@ -233,8 +287,14 @@ class DashboardSummary {
   /// Projeção mensal (mês selecionado + próximos 5 meses).
   final List<MonthlyForecastPoint> monthlyForecast;
 
-  /// Acertos líquidos pendentes em todos os grupos (já descontando quitações).
+  /// Acertos líquidos pendentes em todos os grupos (consolidado geral, incl. parcelas futuras).
   final List<PendingGroupDebt> pendingGroupDebts;
+
+  /// Acertos líquidos pendentes nos grupos considerando apenas despesas até o mês selecionado.
+  final List<PendingGroupDebt> monthlyPendingGroupDebts;
+
+  /// Parcelas / pagamentos únicos de grupo ainda em aberto até o mês selecionado.
+  final List<MonthlyGroupDebtItem> monthlyGroupDebtItems;
 
   /// Valor total devido por você neste mês (Individuais + Minha parte dos Grupos + Fixos).
   int get totalMonthlyDueInCents =>
@@ -273,6 +333,20 @@ class DashboardSummary {
   int get totalToReceiveInGroupsInCents => pendingGroupDebts
       .where((d) => !d.iOwe)
       .fold<int>(0, (sum, d) => sum + d.amountInCents);
+
+  /// Total que você deve pagar em grupos considerando apenas até o mês selecionado.
+  int get monthlyToPayInGroupsInCents => monthlyPendingGroupDebts
+      .where((d) => d.iOwe)
+      .fold<int>(0, (sum, d) => sum + d.amountInCents);
+
+  /// Total que você tem a receber em grupos considerando apenas até o mês selecionado.
+  int get monthlyToReceiveInGroupsInCents => monthlyPendingGroupDebts
+      .where((d) => !d.iOwe)
+      .fold<int>(0, (sum, d) => sum + d.amountInCents);
+
+  /// Soma dos itens individuais de dívida de grupo em aberto no mês.
+  int get monthlyGroupDebtAlertTotalInCents =>
+      monthlyGroupDebtItems.fold<int>(0, (sum, i) => sum + i.amountDueInCents);
 }
 
 class DashboardCalculator {
@@ -466,6 +540,13 @@ class DashboardCalculator {
 
     // ── 3. Despesas de Grupos do Mês + Saldos Gerais com Quitações ──
     final pendingGroupDebts = <PendingGroupDebt>[];
+    final monthlyPendingGroupDebts = <PendingGroupDebt>[];
+    final monthlyGroupDebtItems = <MonthlyGroupDebtItem>[];
+    final periodEndExclusive = FinancialPeriod.endExclusive(
+      year,
+      month,
+      financialMonthStartDay,
+    );
 
     for (final groupInput in groups) {
       final group = groupInput.group;
@@ -630,6 +711,130 @@ class DashboardCalculator {
           );
         }
       }
+
+      // Acertos líquidos do grupo considerando apenas despesas até o fim do mês selecionado
+      final expensesUpToMonth = groupInput.expenses
+          .where((e) => e.date.isBefore(periodEndExclusive))
+          .toList();
+
+      final monthlyNetBalances = BalanceCalculator.calculateNetBalances(
+        memberIds: group.members.keys.toList(),
+        entries: expensesUpToMonth
+            .map(
+              (e) => ExpenseBalanceEntry(
+                paidByUserId: e.paidByUserId,
+                totalAmountInCents: e.totalAmountInCents,
+                splits: e.splits,
+              ),
+            )
+            .toList(),
+        settlements: groupInput.settlements
+            .map(
+              (s) => SettlementBalanceEntry(
+                fromMemberId: s.fromMemberId,
+                toMemberId: s.toMemberId,
+                amountInCents: s.amountInCents,
+              ),
+            )
+            .toList(),
+      );
+
+      final monthlyTransfers = BalanceCalculator.simplifyDebts(
+        monthlyNetBalances,
+      );
+      for (final transfer in monthlyTransfers) {
+        if (transfer.fromMemberId == currentUserId) {
+          monthlyPendingGroupDebts.add(
+            PendingGroupDebt(
+              groupId: group.id,
+              groupName: group.name,
+              counterpartyId: transfer.toMemberId,
+              counterpartyName: group.memberName(transfer.toMemberId),
+              amountInCents: transfer.amountInCents,
+              iOwe: true,
+            ),
+          );
+        } else if (transfer.toMemberId == currentUserId) {
+          monthlyPendingGroupDebts.add(
+            PendingGroupDebt(
+              groupId: group.id,
+              groupName: group.name,
+              counterpartyId: transfer.fromMemberId,
+              counterpartyName: group.memberName(transfer.fromMemberId),
+              amountInCents: transfer.amountInCents,
+              iOwe: false,
+            ),
+          );
+        }
+      }
+
+      // Itens individuais (parcelas ou pagamentos únicos) devidos pelo usuário
+      // até o mês selecionado, abatendo quitações e créditos mútuos em FIFO.
+      final debtsByCreditor = <String, List<Expense>>{};
+      final creditByCreditor = <String, int>{};
+
+      for (final e in expensesUpToMonth) {
+        if (e.paidByUserId != currentUserId) {
+          final myShare = e.splits[currentUserId] ?? 0;
+          if (myShare > 0) {
+            debtsByCreditor.putIfAbsent(e.paidByUserId, () => []).add(e);
+          }
+        } else {
+          for (final entry in e.splits.entries) {
+            if (entry.key != currentUserId && entry.value > 0) {
+              creditByCreditor[entry.key] =
+                  (creditByCreditor[entry.key] ?? 0) + entry.value;
+            }
+          }
+        }
+      }
+
+      for (final s in groupInput.settlements) {
+        if (s.fromMemberId == currentUserId) {
+          creditByCreditor[s.toMemberId] =
+              (creditByCreditor[s.toMemberId] ?? 0) + s.amountInCents;
+        } else if (s.toMemberId == currentUserId) {
+          creditByCreditor[s.fromMemberId] =
+              (creditByCreditor[s.fromMemberId] ?? 0) - s.amountInCents;
+        }
+      }
+
+      for (final entry in debtsByCreditor.entries) {
+        final creditorId = entry.key;
+        final creditorExpenses = entry.value
+          ..sort((a, b) => a.date.compareTo(b.date));
+        var availableCredit = (creditByCreditor[creditorId] ?? 0);
+        if (availableCredit < 0) availableCredit = 0;
+
+        for (final exp in creditorExpenses) {
+          final myShare = exp.splits[currentUserId] ?? 0;
+          if (myShare <= 0) continue;
+
+          if (availableCredit >= myShare) {
+            availableCredit -= myShare;
+            continue;
+          }
+
+          final remainingDue = myShare - availableCredit;
+          availableCredit = 0;
+
+          monthlyGroupDebtItems.add(
+            MonthlyGroupDebtItem(
+              groupId: group.id,
+              groupName: group.name,
+              expenseId: exp.id,
+              title: exp.title,
+              creditorId: creditorId,
+              creditorName: group.memberName(creditorId),
+              dueDate: exp.date,
+              amountDueInCents: remainingDue,
+              isInstallment: exp.isInstallment,
+              installmentLabel: exp.installmentLabel,
+              purchaseTotalInCents: exp.purchaseTotalInCents,
+            ),
+          );
+        }
+      }
     }
 
     // ── 4. Categorias ordenadas do maior para o menor ──
@@ -670,6 +875,11 @@ class DashboardCalculator {
       if (a.iOwe != b.iOwe) return a.iOwe ? -1 : 1;
       return b.amountInCents.compareTo(a.amountInCents);
     });
+    monthlyPendingGroupDebts.sort((a, b) {
+      if (a.iOwe != b.iOwe) return a.iOwe ? -1 : 1;
+      return b.amountInCents.compareTo(a.amountInCents);
+    });
+    monthlyGroupDebtItems.sort((a, b) => a.dueDate.compareTo(b.dueDate));
 
     // ── 7. Parcelas do mês ordenadas por data ──
     installmentItemsInMonth.sort(
@@ -771,6 +981,8 @@ class DashboardCalculator {
       categoryTotals: categoryTotals,
       monthlyForecast: forecast,
       pendingGroupDebts: pendingGroupDebts,
+      monthlyPendingGroupDebts: monthlyPendingGroupDebts,
+      monthlyGroupDebtItems: monthlyGroupDebtItems,
       extraIncomeInCents: extraIncomeInCents,
       extraIncomesCount: monthExtraIncomes.length,
       monthlySavingsGoalInCents: monthlySavingsGoalInCents,
