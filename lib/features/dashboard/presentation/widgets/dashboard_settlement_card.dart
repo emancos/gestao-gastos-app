@@ -153,15 +153,7 @@ class DashboardSettlementCard extends ConsumerWidget {
         ? const Color(0xFF6EE7B7)
         : const Color(0xFF065F46);
 
-    final warningBg = isDark
-        ? const Color(0xFFF59E0B).withValues(alpha: 0.16)
-        : const Color(0xFFFEF3C7);
-    final warningOnBg = isDark
-        ? const Color(0xFFFDE68A)
-        : const Color(0xFF92400E);
-
     final pctText = '${(status.progressRatio * 100).round()}%';
-    final groupDebt = summary.totalToPayInGroupsInCents;
 
     return Card(
       child: Padding(
@@ -364,38 +356,6 @@ class DashboardSettlementCard extends ConsumerWidget {
                 ),
               ],
             ),
-            if (groupDebt > 0) ...[
-              const SizedBox(height: 10),
-              Container(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 10,
-                  vertical: 8,
-                ),
-                decoration: BoxDecoration(
-                  color: warningBg,
-                  borderRadius: BorderRadius.circular(12),
-                ),
-                child: Row(
-                  children: [
-                    Icon(
-                      Icons.info_outline_rounded,
-                      size: 16,
-                      color: warningOnBg,
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Text(
-                        'Aviso: você ainda tem ${CurrencyUtils.formatCents(groupDebt)} em acertos de grupo (opcional).',
-                        style: theme.textTheme.labelSmall?.copyWith(
-                          color: warningOnBg,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ],
           ],
         ),
       ),

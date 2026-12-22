@@ -7,6 +7,7 @@ import 'dashboard_providers.dart';
 import 'widgets/dashboard_chart_detail_sheets.dart';
 import 'widgets/dashboard_charts.dart';
 import 'widgets/dashboard_debt_cards.dart';
+import 'widgets/dashboard_group_debt_alert.dart';
 import 'widgets/dashboard_overview_cards.dart';
 import 'widgets/dashboard_settlement_card.dart';
 
@@ -55,6 +56,7 @@ class _DashboardContent extends ConsumerWidget {
             const SizedBox(height: 12),
             _DashboardQuickActions(year: summary.year, month: summary.month),
             const SizedBox(height: 12),
+            DashboardGroupDebtAlert(summary: summary),
             DashboardSettlementCard(summary: summary),
             const SizedBox(height: 12),
             DashboardCompositionCard(summary: summary),
