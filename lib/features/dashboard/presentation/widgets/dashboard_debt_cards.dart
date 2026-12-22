@@ -441,17 +441,43 @@ class DashboardInstallmentsSection extends StatelessWidget {
   }
 }
 
-/// Card consolidado de acertos líquidos pendentes nos grupos (já abatendo quitações).
-class DashboardGroupBalancesSection extends StatelessWidget {
+enum _GroupBalanceScope { month, total }
+
+/// Card consolidado de acertos líquidos pendentes nos grupos (já abatendo quitações),
+/// com alternador entre "Neste Mês" (sem parcelas futuras) e "Saldo Total".
+class DashboardGroupBalancesSection extends StatefulWidget {
   const DashboardGroupBalancesSection({super.key, required this.summary});
 
   final DashboardSummary summary;
 
   @override
+  State<DashboardGroupBalancesSection> createState() =>
+      _DashboardGroupBalancesSectionState();
+}
+
+class _DashboardGroupBalancesSectionState
+    extends State<DashboardGroupBalancesSection> {
+  _GroupBalanceScope _scope = _GroupBalanceScope.month;
+
+  @override
   Widget build(BuildContext context) {
+    final summary = widget.summary;
     final theme = Theme.of(context);
     final financialColors = theme.extension<FinancialColors>();
-    final debts = summary.pendingGroupDebts;
+    final isMonthScope = _scope == _GroupBalanceScope.month;
+
+    final debts = isMonthScope
+        ? summary.monthlyPendingGroupDebts
+        : summary.pendingGroupDebts;
+    final toPayCents = isMonthScope
+        ? summary.monthlyToPayInGroupsInCents
+        : summary.totalToPayInGroupsInCents;
+    final toReceiveCents = isMonthScope
+        ? summary.monthlyToReceiveInGroupsInCents
+        : summary.totalToReceiveInGroupsInCents;
+    final helperLabel = isMonthScope
+        ? 'Até este mês'
+        : 'Incl. parcelas futuras';
 
     return Card(
       child: Padding(
@@ -477,16 +503,30 @@ class DashboardGroupBalancesSection extends StatelessWidget {
               ],
             ),
             const SizedBox(height: 10),
+            SegmentedButton<_GroupBalanceScope>(
+              showSelectedIcon: false,
+              segments: const [
+                ButtonSegment(
+                  value: _GroupBalanceScope.month,
+                  label: Text('Neste Mês'),
+                ),
+                ButtonSegment(
+                  value: _GroupBalanceScope.total,
+                  label: Text('Saldo Total'),
+                ),
+              ],
+              selected: {_scope},
+              onSelectionChanged: (sel) => setState(() => _scope = sel.first),
+            ),
+            const SizedBox(height: 12),
             Row(
               children: [
                 Expanded(
                   child: _MiniMetricBox(
                     label: 'Você deve',
-                    value: CurrencyUtils.formatCents(
-                      summary.totalToPayInGroupsInCents,
-                    ),
-                    helper: 'Saldo geral pendente',
-                    accentColor: summary.totalToPayInGroupsInCents > 0
+                    value: CurrencyUtils.formatCents(toPayCents),
+                    helper: helperLabel,
+                    accentColor: toPayCents > 0
                         ? (financialColors?.negative ?? theme.colorScheme.error)
                         : (financialColors?.neutral ??
                               theme.colorScheme.onSurfaceVariant),
@@ -496,11 +536,9 @@ class DashboardGroupBalancesSection extends StatelessWidget {
                 Expanded(
                   child: _MiniMetricBox(
                     label: 'Você recebe',
-                    value: CurrencyUtils.formatCents(
-                      summary.totalToReceiveInGroupsInCents,
-                    ),
-                    helper: 'Saldo geral pendente',
-                    accentColor: summary.totalToReceiveInGroupsInCents > 0
+                    value: CurrencyUtils.formatCents(toReceiveCents),
+                    helper: helperLabel,
+                    accentColor: toReceiveCents > 0
                         ? (financialColors?.positive ?? Colors.green)
                         : (financialColors?.neutral ??
                               theme.colorScheme.onSurfaceVariant),
@@ -520,7 +558,9 @@ class DashboardGroupBalancesSection extends StatelessWidget {
                   const SizedBox(width: 8),
                   Expanded(
                     child: Text(
-                      'Nenhum acerto pendente nos seus grupos!',
+                      isMonthScope
+                          ? 'Nenhum acerto pendente nos grupos até este mês!'
+                          : 'Nenhum acerto pendente nos seus grupos!',
                       style: theme.textTheme.bodySmall?.copyWith(
                         fontWeight: FontWeight.w600,
                         color: financialColors?.positive ?? Colors.green,
@@ -552,13 +592,14 @@ class DashboardGroupBalancesSection extends StatelessWidget {
                     style: const TextStyle(fontWeight: FontWeight.w600),
                   ),
                   subtitle: Text(
-                    'Grupo: ${debt.groupName} • Toque para quitar',
+                    'Grupo: ${debt.groupName} • Toque para abrir',
                   ),
                   trailing: Text(
                     CurrencyUtils.formatCents(debt.amountInCents),
                     style: theme.textTheme.titleSmall?.copyWith(
                       fontWeight: FontWeight.bold,
                       color: color,
+                      fontFeatures: const [FontFeature.tabularFigures()],
                     ),
                   ),
                   onTap: () => context.push('/groups/${debt.groupId}'),
