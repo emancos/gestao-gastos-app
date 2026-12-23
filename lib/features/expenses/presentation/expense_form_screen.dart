@@ -449,10 +449,13 @@ class _ExpenseFormScreenState extends ConsumerState<ExpenseFormScreen> {
   }
 
   void _applyCardDueDateIfApplicable(PaymentMethod? method) {
-    if (_isEditing || _isGroup || _userManuallyPickedDate) return;
+    if (_isEditing || _userManuallyPickedDate) return;
     final dueDate = method?.nextDueDateForPurchase(DateTime.now());
     if (dueDate == null) {
-      _autoDueDateCardName = null;
+      if (_autoDueDateCardName != null) {
+        _selectedDate = DateTime.now();
+        _autoDueDateCardName = null;
+      }
       return;
     }
     _selectedDate = dueDate;
@@ -1099,10 +1102,9 @@ class _ExpenseFormScreenState extends ConsumerState<ExpenseFormScreen> {
       }
     }
 
-    // Ao abrir uma nova despesa pessoal com cartão padrão já configurado,
-    // aplica automaticamente a data de vencimento dele uma única vez.
+    // Ao abrir uma nova despesa com cartão padrão já configurado (com dia de
+    // fechamento e vencimento), aplica automaticamente a data de vencimento uma vez.
     if (!_isEditing &&
-        !_isGroup &&
         !_appliedInitialCardDueDate &&
         !_userManuallyPickedDate &&
         selectedPaymentMethod != null) {
