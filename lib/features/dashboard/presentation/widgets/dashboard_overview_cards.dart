@@ -6,8 +6,10 @@ import '../../../../core/theme/app_theme.dart';
 import '../../../../core/utils/currency_utils.dart';
 import '../../../../core/utils/dashboard_calculator.dart';
 import '../../../../core/utils/financial_period.dart';
+import '../../../finance/domain/monthly_closure.dart';
 import '../../../finance/presentation/extra_incomes_screen.dart';
 import '../../../finance/presentation/fixed_expenses_screen.dart';
+import '../../../settings/presentation/local_settings_providers.dart';
 import '../../../settings/presentation/settings_providers.dart';
 import '../dashboard_providers.dart';
 import 'dashboard_chart_detail_sheets.dart';
@@ -39,6 +41,16 @@ class DashboardMonthSelector extends ConsumerWidget {
     final selected = ref.watch(selectedDashboardMonthProvider);
     final isCurrent = ref.watch(isViewingCurrentMonthProvider);
     final autoAdvancedFrom = ref.watch(autoAdvancedFromMonthProvider);
+    final dismissedBanners = ref.watch(dismissedSettledBannerMonthsProvider);
+    final autoAdvancedKey = autoAdvancedFrom == null
+        ? null
+        : MonthlyClosure.monthKeyFor(
+            autoAdvancedFrom.year,
+            autoAdvancedFrom.month,
+          );
+    final showAutoBanner =
+        autoAdvancedFrom != null &&
+        !dismissedBanners.contains(autoAdvancedKey);
     final notifier = ref.read(selectedDashboardMonthProvider.notifier);
     final startDay = ref.watch(
       appSettingsProvider.select((s) => s.financialMonthStartDay),
@@ -90,7 +102,7 @@ class DashboardMonthSelector extends ConsumerWidget {
                     ],
                   ),
                 ),
-                if (!isCurrent && autoAdvancedFrom == null)
+                if (!isCurrent && !showAutoBanner)
                   TextButton.icon(
                     onPressed: notifier.goToCurrentMonth,
                     style: TextButton.styleFrom(
@@ -108,10 +120,10 @@ class DashboardMonthSelector extends ConsumerWidget {
               ],
             ),
           ),
-          if (autoAdvancedFrom != null)
+          if (showAutoBanner)
             Container(
               width: double.infinity,
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+              padding: const EdgeInsets.fromLTRB(12, 6, 6, 6),
               decoration: BoxDecoration(
                 color: bannerBg,
                 border: Border(
@@ -133,7 +145,7 @@ class DashboardMonthSelector extends ConsumerWidget {
                       ),
                     ),
                   ),
-                  const SizedBox(width: 6),
+                  const SizedBox(width: 4),
                   InkWell(
                     borderRadius: BorderRadius.circular(6),
                     onTap: () => notifier.selectMonth(
@@ -155,6 +167,22 @@ class DashboardMonthSelector extends ConsumerWidget {
                         ),
                       ),
                     ),
+                  ),
+                  const SizedBox(width: 2),
+                  IconButton(
+                    tooltip: 'Fechar aviso',
+                    visualDensity: VisualDensity.compact,
+                    constraints: const BoxConstraints(
+                      minWidth: 26,
+                      minHeight: 26,
+                    ),
+                    padding: EdgeInsets.zero,
+                    icon: Icon(Icons.close_rounded, size: 16, color: bannerFg),
+                    onPressed: () {
+                      ref
+                          .read(dismissedSettledBannerMonthsProvider.notifier)
+                          .dismissMonth(autoAdvancedKey!);
+                    },
                   ),
                 ],
               ),

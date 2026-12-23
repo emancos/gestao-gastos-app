@@ -111,3 +111,29 @@ final dismissedGroupDebtAlertsProvider =
     NotifierProvider<DismissedGroupDebtAlertsNotifier, Set<String>>(
       DismissedGroupDebtAlertsNotifier.new,
     );
+
+/// Guarda localmente os meses (`YYYY-MM`) cujo banner de mês 100% quitado
+/// ("Exibindo próximo mês") foi fechado pelo usuário no seletor do Dashboard.
+class DismissedSettledBannerNotifier extends Notifier<Set<String>> {
+  static const _storageKey = 'settings.dismissed_settled_banners';
+
+  late SharedPreferences _prefs;
+
+  @override
+  Set<String> build() {
+    _prefs = ref.watch(sharedPreferencesProvider);
+    final saved = _prefs.getStringList(_storageKey) ?? const <String>[];
+    return saved.toSet();
+  }
+
+  void dismissMonth(String monthKey) {
+    final next = {...state, monthKey};
+    state = next;
+    _prefs.setStringList(_storageKey, next.toList(growable: false));
+  }
+}
+
+final dismissedSettledBannerMonthsProvider =
+    NotifierProvider<DismissedSettledBannerNotifier, Set<String>>(
+      DismissedSettledBannerNotifier.new,
+    );
