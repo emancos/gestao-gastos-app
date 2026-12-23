@@ -1,6 +1,8 @@
 import 'dart:async';
 
+import 'package:flutter_map/flutter_map.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:latlong2/latlong.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../core/location/location_providers.dart';
@@ -46,13 +48,16 @@ class _LocationPickerSheet extends ConsumerStatefulWidget {
 
 class _LocationPickerSheetState extends ConsumerState<_LocationPickerSheet> {
   final _searchController = TextEditingController();
+  final _mapController = MapController();
   late final TextEditingController _customNameController;
   late final TextEditingController _manualAddressController;
 
   Timer? _debounce;
   bool _isGettingGps = false;
   bool _isSearching = false;
+  bool _isResolvingMapTap = false;
   bool _showManualEntry = false;
+  double _mapZoom = 16.0;
   LocationException? _error;
   List<ExpenseLocation> _results = const [];
   ExpenseLocation? _selected;
@@ -89,10 +94,66 @@ class _LocationPickerSheetState extends ConsumerState<_LocationPickerSheet> {
   @override
   void dispose() {
     _debounce?.cancel();
+    _mapController.dispose();
     _searchController.dispose();
     _customNameController.dispose();
     _manualAddressController.dispose();
     super.dispose();
+  }
+
+  void _centerMapOn(double? lat, double? lon) {
+    if (lat == null || lon == null) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      try {
+        _mapController.move(LatLng(lat, lon), _mapZoom);
+      } catch (_) {
+        // Mapa ainda não montado na árvore; o initialCenter já usa o ponto.
+      }
+    });
+  }
+
+  Future<void> _onMapTap(LatLng point) async {
+    final fallbackAddress = ExpenseLocation.formatCoordinates(
+      point.latitude,
+      point.longitude,
+    );
+    setState(() {
+      _isResolvingMapTap = true;
+      _error = null;
+      _biasLatitude = point.latitude;
+      _biasLongitude = point.longitude;
+      _selected = ExpenseLocation(
+        name: _customNameController.text.trim().isNotEmpty
+            ? _customNameController.text.trim()
+            : null,
+        address: fallbackAddress,
+        latitude: point.latitude,
+        longitude: point.longitude,
+        source: ExpenseLocationSource.manual,
+        isAddressPending: true,
+      );
+    });
+
+    final resolved = await ref
+        .read(locationServiceProvider)
+        .reverseGeocode(point.latitude, point.longitude);
+
+    if (!mounted) return;
+    setState(() {
+      _isResolvingMapTap = false;
+      if (resolved != null) {
+        _selected = resolved.copyWith(
+          latitude: point.latitude,
+          longitude: point.longitude,
+          isAddressPending: false,
+        );
+        if (_customNameController.text.trim().isEmpty && resolved.hasName) {
+          _customNameController.text = resolved.name!;
+        }
+        _manualAddressController.text = resolved.address;
+      }
+    });
   }
 
   Future<void> _useCurrentLocation() async {
@@ -113,6 +174,7 @@ class _LocationPickerSheetState extends ConsumerState<_LocationPickerSheet> {
         _biasLongitude = location.longitude ?? _biasLongitude;
         _customNameController.text = location.name ?? '';
       });
+      _centerMapOn(location.latitude, location.longitude);
     } on LocationException catch (e) {
       if (!mounted) return;
       setState(() => _error = e);
@@ -182,11 +244,14 @@ class _LocationPickerSheetState extends ConsumerState<_LocationPickerSheet> {
   void _selectResult(ExpenseLocation place) {
     setState(() {
       _selected = place;
+      _biasLatitude = place.latitude ?? _biasLatitude;
+      _biasLongitude = place.longitude ?? _biasLongitude;
       _customNameController.text = place.name ?? '';
       _manualAddressController.text = place.address;
       _showManualEntry = false;
       _error = null;
     });
+    _centerMapOn(place.latitude, place.longitude);
   }
 
   void _applyManualAddress() {
@@ -279,11 +344,14 @@ class _LocationPickerSheetState extends ConsumerState<_LocationPickerSheet> {
                   onPressed: () {
                     setState(() {
                       _selected = homeLocation;
+                      _biasLatitude = homeLocation.latitude ?? _biasLatitude;
+                      _biasLongitude = homeLocation.longitude ?? _biasLongitude;
                       _customNameController.text = homeLocation.hasName
                           ? homeLocation.name!
                           : 'Compra online';
                       _error = null;
                     });
+                    _centerMapOn(homeLocation.latitude, homeLocation.longitude);
                   },
                   icon: const Icon(Icons.home_outlined, size: 19),
                   label: Text(
@@ -527,6 +595,24 @@ class _LocationPickerSheetState extends ConsumerState<_LocationPickerSheet> {
               ],
               if (_selected != null) ...[
                 const SizedBox(height: 16),
+                if (_selected!.hasCoordinates) ...[
+                  _LocationMapPreview(
+                    mapController: _mapController,
+                    latitude: _selected!.latitude!,
+                    longitude: _selected!.longitude!,
+                    zoom: _mapZoom,
+                    isResolving: _isResolvingMapTap,
+                    onTap: _onMapTap,
+                    onZoomChanged: (nextZoom) {
+                      setState(() => _mapZoom = nextZoom);
+                      _mapController.move(
+                        LatLng(_selected!.latitude!, _selected!.longitude!),
+                        nextZoom,
+                      );
+                    },
+                  ),
+                  const SizedBox(height: 12),
+                ],
                 Card(
                   color: theme.colorScheme.secondaryContainer.withValues(
                     alpha: 0.55,
@@ -596,6 +682,178 @@ class _LocationPickerSheetState extends ConsumerState<_LocationPickerSheet> {
                 ),
               ],
             ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _LocationMapPreview extends StatelessWidget {
+  const _LocationMapPreview({
+    required this.mapController,
+    required this.latitude,
+    required this.longitude,
+    required this.zoom,
+    required this.isResolving,
+    required this.onTap,
+    required this.onZoomChanged,
+  });
+
+  final MapController mapController;
+  final double latitude;
+  final double longitude;
+  final double zoom;
+  final bool isResolving;
+  final ValueChanged<LatLng> onTap;
+  final ValueChanged<double> onZoomChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final point = LatLng(latitude, longitude);
+
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(18),
+      child: Container(
+        height: 200,
+        decoration: BoxDecoration(
+          border: Border.all(color: theme.colorScheme.outlineVariant),
+          borderRadius: BorderRadius.circular(18),
+        ),
+        child: Stack(
+          children: [
+            FlutterMap(
+              mapController: mapController,
+              options: MapOptions(
+                initialCenter: point,
+                initialZoom: zoom,
+                minZoom: 4,
+                maxZoom: 19,
+                onTap: (_, tappedPoint) => onTap(tappedPoint),
+              ),
+              children: [
+                TileLayer(
+                  urlTemplate:
+                      'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+                  userAgentPackageName: 'com.contacerta.app',
+                ),
+                MarkerLayer(
+                  markers: [
+                    Marker(
+                      point: point,
+                      width: 44,
+                      height: 44,
+                      alignment: Alignment.topCenter,
+                      child: Icon(
+                        Icons.location_pin,
+                        size: 42,
+                        color: theme.colorScheme.error,
+                        shadows: const [
+                          Shadow(
+                            color: Colors.black38,
+                            blurRadius: 6,
+                            offset: Offset(0, 2),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+            Positioned(
+              right: 8,
+              top: 8,
+              child: Column(
+                children: [
+                  _MapZoomButton(
+                    icon: Icons.add,
+                    tooltip: 'Aproximar',
+                    onPressed: () =>
+                        onZoomChanged((zoom + 1).clamp(4.0, 19.0)),
+                  ),
+                  const SizedBox(height: 6),
+                  _MapZoomButton(
+                    icon: Icons.remove,
+                    tooltip: 'Afastar',
+                    onPressed: () =>
+                        onZoomChanged((zoom - 1).clamp(4.0, 19.0)),
+                  ),
+                ],
+              ),
+            ),
+            Positioned(
+              left: 8,
+              bottom: 8,
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+                decoration: BoxDecoration(
+                  color: Colors.black.withValues(alpha: 0.72),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (isResolving) ...[
+                      const SizedBox(
+                        width: 11,
+                        height: 11,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2,
+                          color: Colors.white,
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                    ],
+                    Text(
+                      isResolving
+                          ? 'Atualizando endereço...'
+                          : 'Toque no mapa para ajustar o pino',
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 11,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _MapZoomButton extends StatelessWidget {
+  const _MapZoomButton({
+    required this.icon,
+    required this.tooltip,
+    required this.onPressed,
+  });
+
+  final IconData icon;
+  final String tooltip;
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Material(
+      color: theme.colorScheme.surface.withValues(alpha: 0.92),
+      borderRadius: BorderRadius.circular(10),
+      elevation: 2,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(10),
+        onTap: onPressed,
+        child: Tooltip(
+          message: tooltip,
+          child: SizedBox(
+            width: 32,
+            height: 32,
+            child: Icon(icon, size: 18, color: theme.colorScheme.onSurface),
           ),
         ),
       ),
