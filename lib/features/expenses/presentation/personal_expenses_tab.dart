@@ -1,12 +1,9 @@
-import 'dart:async';
-
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../core/location/location_providers.dart';
-import '../../../core/storage/receipt_providers.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/currency_utils.dart';
 import '../../../core/utils/financial_period.dart';
@@ -20,9 +17,58 @@ import 'expense_detail_screen.dart';
 import 'expense_form_screen.dart';
 import 'expense_providers.dart';
 
-enum _PersonalGroupBy { month, category }
+enum _MonthFilter { all, open, paid, installments }
 
-enum _PersonalStatusTab { open, settled }
+enum _SearchScope { allMonths, currentMonth }
+
+const List<String> _ptBrMonths = [
+  'Janeiro',
+  'Fevereiro',
+  'Março',
+  'Abril',
+  'Maio',
+  'Junho',
+  'Julho',
+  'Agosto',
+  'Setembro',
+  'Outubro',
+  'Novembro',
+  'Dezembro',
+];
+
+const List<String> _ptBrMonthsShort = [
+  'Jan',
+  'Fev',
+  'Mar',
+  'Abr',
+  'Mai',
+  'Jun',
+  'Jul',
+  'Ago',
+  'Set',
+  'Out',
+  'Nov',
+  'Dez',
+];
+
+String _monthKeyFor(DateTime date) =>
+    '${date.year}-${date.month.toString().padLeft(2, '0')}';
+
+String _formatMonthKeyFull(String key) {
+  final parts = key.split('-');
+  if (parts.length != 2) return key;
+  final year = int.tryParse(parts[0]) ?? DateTime.now().year;
+  final month = (int.tryParse(parts[1]) ?? 1).clamp(1, 12);
+  return '${_ptBrMonths[month - 1]} $year';
+}
+
+String _formatMonthKeyShort(String key) {
+  final parts = key.split('-');
+  if (parts.length != 2) return key;
+  final yearShort = parts[0].length >= 4 ? parts[0].substring(2) : parts[0];
+  final month = (int.tryParse(parts[1]) ?? 1).clamp(1, 12);
+  return '${_ptBrMonthsShort[month - 1]}/$yearShort';
+}
 
 /// Separa os meses (`YYYY-MM`) entre:
 /// - `openMonthKeys`: meses com pelo menos uma despesa em aberto, em ordem
@@ -33,7 +79,7 @@ enum _PersonalStatusTab { open, settled }
 partitionAndSortExpenseMonths(List<Expense> expenses) {
   final buckets = <String, List<Expense>>{};
   for (final e in expenses) {
-    final key = '${e.date.year}-${e.date.month.toString().padLeft(2, '0')}';
+    final key = _monthKeyFor(e.date);
     buckets.putIfAbsent(key, () => []).add(e);
   }
 
@@ -55,39 +101,6 @@ partitionAndSortExpenseMonths(List<Expense> expenses) {
   return (openMonthKeys: openKeys, settledMonthKeys: settledKeys);
 }
 
-const List<String> _ptBrMonths = [
-  'Janeiro',
-  'Fevereiro',
-  'Março',
-  'Abril',
-  'Maio',
-  'Junho',
-  'Julho',
-  'Agosto',
-  'Setembro',
-  'Outubro',
-  'Novembro',
-  'Dezembro',
-];
-
-class _ExpenseAccordionGroup {
-  const _ExpenseAccordionGroup({
-    required this.id,
-    required this.title,
-    required this.subtitle,
-    required this.icon,
-    required this.totalCents,
-    required this.expenses,
-  });
-
-  final String id;
-  final String title;
-  final String subtitle;
-  final IconData icon;
-  final int totalCents;
-  final List<Expense> expenses;
-}
-
 class PersonalExpensesTab extends ConsumerStatefulWidget {
   const PersonalExpensesTab({super.key});
 
@@ -99,11 +112,10 @@ class PersonalExpensesTab extends ConsumerStatefulWidget {
 class _PersonalExpensesTabState extends ConsumerState<PersonalExpensesTab> {
   final _searchController = TextEditingController();
   String _searchQuery = '';
-  String _selectedFilter = 'all'; // 'all' | 'installments'
-  _PersonalStatusTab _statusTab = _PersonalStatusTab.open;
-  _PersonalGroupBy _groupBy = _PersonalGroupBy.month;
-  String? _expandedGroupId;
-  bool _userCollapsedAll = false;
+  String? _selectedMonthKey;
+  bool _showMonthDrawer = false;
+  _MonthFilter _monthFilter = _MonthFilter.all;
+  _SearchScope _searchScope = _SearchScope.allMonths;
 
   @override
   void dispose() {
@@ -111,188 +123,47 @@ class _PersonalExpensesTabState extends ConsumerState<PersonalExpensesTab> {
     super.dispose();
   }
 
-  Future<void> _confirmDelete(
-    BuildContext context,
-    Expense expense,
-    List<Expense> allPersonalExpenses,
-  ) async {
+  void _togglePaid(Expense expense) {
     final user = ref.read(authStateProvider).value;
     if (user == null) return;
+    final nextPaid = !expense.isPaid;
 
-    final syncService = ref.read(receiptSyncServiceProvider);
-    final expenseRepo = ref.read(expenseRepositoryProvider);
-
-    if (expense.isInstallment && expense.installmentGroupId != null) {
-      final siblingInstallments = allPersonalExpenses
-          .where((e) => e.installmentGroupId == expense.installmentGroupId)
-          .toList();
-
-      final choice = await showDialog<String>(
-        context: context,
-        builder: (context) => AlertDialog(
-          title: const Text('Excluir compra parcelada'),
-          content: Text(
-            '"${expense.title}" (${expense.installmentLabel}) faz parte de uma compra em ${expense.installmentTotal}x.',
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(context),
-              child: const Text('Cancelar'),
-            ),
-            TextButton(
-              onPressed: () => Navigator.pop(context, 'single'),
-              child: const Text('Só esta parcela'),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.pop(context, 'all'),
-              child: Text('Todas (${siblingInstallments.length})'),
-            ),
-          ],
-        ),
-      );
-
-      if (choice == 'all') {
-        for (final item in siblingInstallments) {
-          if (item.receiptStorageKey != null &&
-              item.receiptStorageKey!.isNotEmpty) {
-            unawaited(syncService.enqueueDelete(item.receiptStorageKey!));
-          }
-        }
-        expenseRepo.deleteExpensesBatch(
+    ref
+        .read(expenseRepositoryProvider)
+        .toggleExpensePaid(
           ownerId: user.uid,
-          expenseIds: siblingInstallments.map((e) => e.id).toList(),
+          expenseId: expense.id,
+          isPaid: nextPaid,
         );
-      } else if (choice == 'single') {
-        if (expense.receiptStorageKey != null &&
-            expense.receiptStorageKey!.isNotEmpty) {
-          unawaited(syncService.enqueueDelete(expense.receiptStorageKey!));
-        }
-        expenseRepo.deleteExpense(ownerId: user.uid, expenseId: expense.id);
-      }
-      return;
-    }
 
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Excluir despesa'),
-        content: Text('Deseja excluir "${expense.title}"?'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: const Text('Cancelar'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: const Text('Excluir'),
-          ),
-        ],
-      ),
-    );
-
-    if (confirmed == true) {
-      if (expense.receiptStorageKey != null &&
-          expense.receiptStorageKey!.isNotEmpty) {
-        unawaited(syncService.enqueueDelete(expense.receiptStorageKey!));
-      }
-      expenseRepo.deleteExpense(ownerId: user.uid, expenseId: expense.id);
+    if (!nextPaid) {
+      final startDay = ref.read(appSettingsProvider).financialMonthStartDay;
+      final period = FinancialPeriod.currentMonth(expense.date, startDay);
+      ref
+          .read(monthlyClosureRepositoryProvider)
+          .clearManualClosure(
+            userId: user.uid,
+            year: period.year,
+            month: period.month,
+          );
     }
   }
 
-  List<_ExpenseAccordionGroup> _buildGroups(
-    List<Expense> expenses, {
-    required _PersonalStatusTab statusTab,
-  }) {
-    if (_groupBy == _PersonalGroupBy.month) {
-      final buckets = <String, List<Expense>>{};
-      for (final e in expenses) {
-        final key = '${e.date.year}-${e.date.month.toString().padLeft(2, '0')}';
-        buckets.putIfAbsent(key, () => []).add(e);
-      }
-
-      final partitioned = partitionAndSortExpenseMonths(expenses);
-      final sortedKeys = statusTab == _PersonalStatusTab.open
-          ? partitioned.openMonthKeys
-          : partitioned.settledMonthKeys;
-
-      return sortedKeys.map((key) {
-        final list = buckets[key]!..sort((a, b) => a.date.compareTo(b.date));
-        final first = list.first;
-        final totalCents = list.fold<int>(
-          0,
-          (sum, item) => sum + item.totalAmountInCents,
-        );
-        final installmentsCount = list.where((e) => e.isInstallment).length;
-        final paidCount = list.where((e) => e.isPaid).length;
-        final subtitleParts = <String>[
-          '${list.length} ${list.length == 1 ? 'lançamento' : 'lançamentos'}',
-          if (paidCount == list.length)
-            'Todas pagas ✓'
-          else if (paidCount > 0)
-            '$paidCount/${list.length} pagas',
-          if (installmentsCount > 0)
-            '$installmentsCount ${installmentsCount == 1 ? 'parcelado' : 'parcelados'}',
-        ];
-        return _ExpenseAccordionGroup(
-          id: 'month_$key',
-          title: '${_ptBrMonths[first.date.month - 1]} ${first.date.year}',
-          subtitle: subtitleParts.join(' • '),
-          icon: Icons.calendar_month_rounded,
-          totalCents: totalCents,
-          expenses: list,
-        );
-      }).toList();
+  String _resolveActiveMonthKey(
+    List<String> chronologicalKeys,
+    ({List<String> openMonthKeys, List<String> settledMonthKeys}) partitioned,
+  ) {
+    if (_selectedMonthKey != null &&
+        chronologicalKeys.contains(_selectedMonthKey)) {
+      return _selectedMonthKey!;
     }
-
-    // Agrupamento por Categoria dentro da aba selecionada (Em aberto vs Quitados).
-    final partitioned = partitionAndSortExpenseMonths(expenses);
-    final allowedKeys = statusTab == _PersonalStatusTab.open
-        ? partitioned.openMonthKeys.toSet()
-        : partitioned.settledMonthKeys.toSet();
-
-    final buckets = <String, List<Expense>>{};
-    for (final e in expenses) {
-      final monthKey =
-          '${e.date.year}-${e.date.month.toString().padLeft(2, '0')}';
-      if (!allowedKeys.contains(monthKey)) continue;
-      buckets.putIfAbsent(e.categoryKey, () => []).add(e);
+    if (partitioned.openMonthKeys.isNotEmpty) {
+      return partitioned.openMonthKeys.first;
     }
-
-    final groups = buckets.entries.map((entry) {
-      final list = entry.value;
-      final first = list.first;
-      final totalCents = list.fold<int>(
-        0,
-        (sum, item) => sum + item.totalAmountInCents,
-      );
-      final installmentsCount = list.where((e) => e.isInstallment).length;
-      final subtitleParts = <String>[
-        '${list.length} ${list.length == 1 ? 'lançamento' : 'lançamentos'}',
-        if (installmentsCount > 0)
-          '$installmentsCount ${installmentsCount == 1 ? 'parcelado' : 'parcelados'}',
-      ];
-      return _ExpenseAccordionGroup(
-        id: 'cat_${entry.key}',
-        title: first.categoryLabel,
-        subtitle: subtitleParts.join(' • '),
-        icon: first.categoryIcon,
-        totalCents: totalCents,
-        expenses: list,
-      );
-    }).toList()..sort((a, b) => b.totalCents.compareTo(a.totalCents));
-
-    return groups;
-  }
-
-  String? _resolveExpandedGroupId(List<_ExpenseAccordionGroup> groups) {
-    if (groups.isEmpty || _userCollapsedAll) return null;
-    if (_expandedGroupId != null &&
-        groups.any((g) => g.id == _expandedGroupId)) {
-      return _expandedGroupId;
+    if (partitioned.settledMonthKeys.isNotEmpty) {
+      return partitioned.settledMonthKeys.first;
     }
-    // Abre automaticamente o primeiro card: em "Em aberto", é o mês mais
-    // próximo com contas pendentes; em "Quitados", o mês quitado mais recente.
-    return groups.first.id;
+    return _monthKeyFor(DateTime.now());
   }
 
   @override
@@ -303,6 +174,7 @@ class _PersonalExpensesTabState extends ConsumerState<PersonalExpensesTab> {
     );
     final dateFormat = DateFormat(datePattern);
     final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
 
     return expensesAsync.when(
       loading: () => const Center(child: CircularProgressIndicator()),
@@ -313,33 +185,124 @@ class _PersonalExpensesTabState extends ConsumerState<PersonalExpensesTab> {
         ),
       ),
       data: (expenses) {
-        final hasInstallments = expenses.any((e) => e.isInstallment);
-        final activeFilter =
-            (_selectedFilter == 'installments' && hasInstallments)
-            ? 'installments'
-            : 'all';
+        if (expenses.isEmpty) {
+          return Center(
+            child: Padding(
+              padding: const EdgeInsets.all(32),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(
+                    Icons.receipt_long_outlined,
+                    size: 56,
+                    color: theme.colorScheme.primary,
+                  ),
+                  const SizedBox(height: 12),
+                  Text(
+                    'Nenhuma despesa individual ainda',
+                    textAlign: TextAlign.center,
+                    style: theme.textTheme.titleMedium?.copyWith(
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    'Toque em "Nova despesa" para registrar seu primeiro gasto — funciona até offline.',
+                    textAlign: TextAlign.center,
+                    style: theme.textTheme.bodyMedium?.copyWith(
+                      color: theme.colorScheme.onSurfaceVariant,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          );
+        }
 
-        final query = _searchQuery.trim().toLowerCase();
-        final filtered = expenses.where((e) {
-          if (activeFilter == 'installments' && !e.isInstallment) return false;
-          if (query.isEmpty) return true;
-          return e.title.toLowerCase().contains(query) ||
-              e.categoryLabel.toLowerCase().contains(query) ||
-              (e.paymentMethodName?.toLowerCase().contains(query) ?? false) ||
-              (e.location?.displayLabel.toLowerCase().contains(query) ?? false);
+        final buckets = <String, List<Expense>>{};
+        for (final e in expenses) {
+          buckets.putIfAbsent(_monthKeyFor(e.date), () => []).add(e);
+        }
+        final chronologicalKeys = buckets.keys.toList()
+          ..sort((a, b) => a.compareTo(b));
+        final partitioned = partitionAndSortExpenseMonths(expenses);
+        final settledSet = partitioned.settledMonthKeys.toSet();
+
+        final activeMonthKey = _resolveActiveMonthKey(
+          chronologicalKeys,
+          partitioned,
+        );
+        final activeIdx = chronologicalKeys.indexOf(activeMonthKey);
+        final monthExpenses = List<Expense>.from(
+          buckets[activeMonthKey] ?? const <Expense>[],
+        )..sort((a, b) => a.date.compareTo(b.date));
+
+        final isMonthSettled = settledSet.contains(activeMonthKey);
+        final monthTotalCents = monthExpenses.fold<int>(
+          0,
+          (sum, e) => sum + e.totalAmountInCents,
+        );
+        final monthPaidItems = monthExpenses.where((e) => e.isPaid).toList();
+        final monthPaidCents = monthPaidItems.fold<int>(
+          0,
+          (sum, e) => sum + e.totalAmountInCents,
+        );
+        final monthRemainingCents = monthTotalCents - monthPaidCents;
+        final monthProgress = monthExpenses.isEmpty
+            ? 0.0
+            : (monthPaidItems.length / monthExpenses.length).clamp(0.0, 1.0);
+
+        final query = _searchQuery.trim();
+        final queryLower = query.toLowerCase();
+        final isSearching = query.isNotEmpty;
+
+        // Lista filtrada no modo Mês
+        final visibleMonthExpenses = monthExpenses.where((e) {
+          return switch (_monthFilter) {
+            _MonthFilter.all => true,
+            _MonthFilter.open => !e.isPaid,
+            _MonthFilter.paid => e.isPaid,
+            _MonthFilter.installments => e.isInstallment,
+          };
         }).toList();
 
-        final partitionedAll = partitionAndSortExpenseMonths(filtered);
-        final groups = _buildGroups(filtered, statusTab: _statusTab);
-        final tabExpensesCount = groups.fold<int>(
-          0,
-          (sum, g) => sum + g.expenses.length,
-        );
-        final filteredTotalCents = groups.fold<int>(
-          0,
-          (sum, g) => sum + g.totalCents,
-        );
-        final activeExpandedId = _resolveExpandedGroupId(groups);
+        // Resultados multi-mês no modo Pesquisa
+        final searchGrouped = <String, List<Expense>>{};
+        var searchTotalCents = 0;
+        var searchTotalCount = 0;
+        if (isSearching) {
+          for (final e in expenses) {
+            final mKey = _monthKeyFor(e.date);
+            if (_searchScope == _SearchScope.currentMonth &&
+                mKey != activeMonthKey) {
+              continue;
+            }
+            final matches =
+                e.title.toLowerCase().contains(queryLower) ||
+                e.categoryLabel.toLowerCase().contains(queryLower) ||
+                (e.paymentMethodName?.toLowerCase().contains(queryLower) ??
+                    false) ||
+                (e.location?.displayLabel.toLowerCase().contains(queryLower) ??
+                    false);
+            if (!matches) continue;
+
+            searchGrouped.putIfAbsent(mKey, () => []).add(e);
+            searchTotalCents += e.totalAmountInCents;
+            searchTotalCount++;
+          }
+          for (final list in searchGrouped.values) {
+            list.sort((a, b) => a.date.compareTo(b.date));
+          }
+        }
+        final searchMonthKeys = searchGrouped.keys.toList()
+          ..sort((a, b) => a.compareTo(b));
+
+        final successBg = isDark
+            ? const Color(0xFF10B981).withValues(alpha: 0.18)
+            : const Color(0xFFD1FAE5);
+        final successFg = isDark
+            ? const Color(0xFF6EE7B7)
+            : const Color(0xFF065F46);
 
         return Center(
           child: ConstrainedBox(
@@ -347,276 +310,581 @@ class _PersonalExpensesTabState extends ConsumerState<PersonalExpensesTab> {
             child: ListView(
               padding: const EdgeInsets.fromLTRB(16, 12, 16, 96),
               children: [
-                // Resumo compacto responsivo
-                Card(
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 16,
-                      vertical: 14,
-                    ),
-                    child: Row(
+                // ── Seletor de Mês estilo Dashboard ──
+                if (!isSearching) ...[
+                  Card(
+                    clipBehavior: Clip.antiAlias,
+                    child: Column(
                       children: [
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
+                        Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 6,
+                            vertical: 6,
+                          ),
+                          child: Row(
                             children: [
-                              Text(
-                                _statusTab == _PersonalStatusTab.open
-                                    ? 'Total em Meses em Aberto'
-                                    : 'Total em Meses Quitados',
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: theme.textTheme.labelMedium?.copyWith(
-                                  color: theme.colorScheme.onSurfaceVariant,
-                                ),
+                              IconButton(
+                                tooltip: 'Mês anterior',
+                                onPressed: activeIdx > 0
+                                    ? () => setState(() {
+                                        _selectedMonthKey =
+                                            chronologicalKeys[activeIdx - 1];
+                                        _showMonthDrawer = false;
+                                      })
+                                    : null,
+                                icon: const Icon(Icons.chevron_left_rounded),
                               ),
-                              const SizedBox(height: 4),
-                              FittedBox(
-                                fit: BoxFit.scaleDown,
-                                alignment: Alignment.centerLeft,
-                                child: Text(
-                                  CurrencyUtils.formatCents(filteredTotalCents),
-                                  maxLines: 1,
-                                  style: theme.textTheme.headlineSmall?.copyWith(
-                                    fontWeight: FontWeight.w800,
-                                    fontFeatures: const [
-                                      FontFeature.tabularFigures(),
-                                    ],
+                              Expanded(
+                                child: InkWell(
+                                  borderRadius: BorderRadius.circular(12),
+                                  onTap: () => setState(
+                                    () => _showMonthDrawer = !_showMonthDrawer,
+                                  ),
+                                  child: Padding(
+                                    padding: const EdgeInsets.symmetric(
+                                      vertical: 4,
+                                    ),
+                                    child: Column(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        Row(
+                                          mainAxisAlignment:
+                                              MainAxisAlignment.center,
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            Flexible(
+                                              child: Text(
+                                                _formatMonthKeyFull(
+                                                  activeMonthKey,
+                                                ),
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                                style: theme
+                                                    .textTheme
+                                                    .titleMedium
+                                                    ?.copyWith(
+                                                      fontWeight:
+                                                          FontWeight.w800,
+                                                    ),
+                                              ),
+                                            ),
+                                            const SizedBox(width: 6),
+                                            Container(
+                                              padding:
+                                                  const EdgeInsets.symmetric(
+                                                    horizontal: 7,
+                                                    vertical: 2,
+                                                  ),
+                                              decoration: BoxDecoration(
+                                                color: isMonthSettled
+                                                    ? successBg
+                                                    : theme
+                                                          .colorScheme
+                                                          .primaryContainer,
+                                                borderRadius:
+                                                    BorderRadius.circular(999),
+                                              ),
+                                              child: Text(
+                                                isMonthSettled
+                                                    ? 'Quitado ✓'
+                                                    : 'Em aberto',
+                                                style: theme
+                                                    .textTheme
+                                                    .labelSmall
+                                                    ?.copyWith(
+                                                      fontSize: 10.5,
+                                                      fontWeight:
+                                                          FontWeight.w800,
+                                                      color: isMonthSettled
+                                                          ? successFg
+                                                          : theme
+                                                                .colorScheme
+                                                                .onPrimaryContainer,
+                                                    ),
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                        const SizedBox(height: 2),
+                                        Text(
+                                          _showMonthDrawer
+                                              ? 'Ocultar lista de meses ▴'
+                                              : 'Toque para pular para outro mês ▾',
+                                          style: theme.textTheme.labelSmall
+                                              ?.copyWith(
+                                                color: theme
+                                                    .colorScheme
+                                                    .onSurfaceVariant,
+                                              ),
+                                        ),
+                                      ],
+                                    ),
                                   ),
                                 ),
+                              ),
+                              IconButton(
+                                tooltip: 'Próximo mês',
+                                onPressed:
+                                    activeIdx >= 0 &&
+                                        activeIdx < chronologicalKeys.length - 1
+                                    ? () => setState(() {
+                                        _selectedMonthKey =
+                                            chronologicalKeys[activeIdx + 1];
+                                        _showMonthDrawer = false;
+                                      })
+                                    : null,
+                                icon: const Icon(Icons.chevron_right_rounded),
                               ),
                             ],
                           ),
                         ),
-                        const SizedBox(width: 12),
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 10,
-                            vertical: 6,
-                          ),
-                          decoration: BoxDecoration(
-                            color: theme.colorScheme.primaryContainer,
-                            borderRadius: BorderRadius.circular(20),
-                          ),
-                          child: Text(
-                            '$tabExpensesCount ${tabExpensesCount == 1 ? 'item' : 'itens'}',
-                            style: theme.textTheme.labelSmall?.copyWith(
-                              color: theme.colorScheme.onPrimaryContainer,
-                              fontWeight: FontWeight.w700,
+                        if (_showMonthDrawer) ...[
+                          const Divider(height: 1),
+                          Container(
+                            width: double.infinity,
+                            color: theme.colorScheme.surfaceContainerHigh
+                                .withValues(alpha: 0.65),
+                            padding: const EdgeInsets.all(10),
+                            child: Wrap(
+                              spacing: 6,
+                              runSpacing: 6,
+                              children: [
+                                for (final mKey in chronologicalKeys)
+                                  ChoiceChip(
+                                    label: Text(
+                                      '${_formatMonthKeyShort(mKey)} ${settledSet.contains(mKey) ? '✓' : '•'}',
+                                    ),
+                                    selected: mKey == activeMonthKey,
+                                    onSelected: (_) => setState(() {
+                                      _selectedMonthKey = mKey;
+                                      _showMonthDrawer = false;
+                                    }),
+                                  ),
+                              ],
                             ),
                           ),
+                        ],
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+
+                  // ── Card Hero de Resumo do Mês ──
+                  Container(
+                    decoration: BoxDecoration(
+                      gradient: AppTheme.heroGradient(theme.brightness),
+                      borderRadius: BorderRadius.circular(22),
+                      boxShadow: [
+                        BoxShadow(
+                          color: const Color(0xFF1D4ED8).withValues(
+                            alpha: isDark ? 0.25 : 0.18,
+                          ),
+                          blurRadius: 16,
+                          offset: const Offset(0, 8),
+                        ),
+                      ],
+                    ),
+                    padding: const EdgeInsets.all(16),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    'Total em ${_formatMonthKeyFull(activeMonthKey)}',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      color: Colors.white.withValues(
+                                        alpha: 0.85,
+                                      ),
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w500,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 3),
+                                  FittedBox(
+                                    fit: BoxFit.scaleDown,
+                                    alignment: Alignment.centerLeft,
+                                    child: Text(
+                                      CurrencyUtils.formatCents(
+                                        monthTotalCents,
+                                      ),
+                                      style: theme.textTheme.headlineSmall
+                                          ?.copyWith(
+                                            color: Colors.white,
+                                            fontWeight: FontWeight.w900,
+                                            fontFeatures: const [
+                                              FontFeature.tabularFigures(),
+                                            ],
+                                          ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 10,
+                                vertical: 5,
+                              ),
+                              decoration: BoxDecoration(
+                                color: Colors.white.withValues(alpha: 0.18),
+                                borderRadius: BorderRadius.circular(999),
+                              ),
+                              child: Text(
+                                '${monthExpenses.length} ${monthExpenses.length == 1 ? 'item' : 'itens'}',
+                                style: const TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.w800,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 12),
+                        ClipRRect(
+                          borderRadius: BorderRadius.circular(999),
+                          child: LinearProgressIndicator(
+                            value: monthProgress,
+                            minHeight: 6,
+                            backgroundColor: Colors.white.withValues(
+                              alpha: 0.22,
+                            ),
+                            color: const Color(0xFF34D399),
+                          ),
+                        ),
+                        const SizedBox(height: 7),
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            Flexible(
+                              child: Text(
+                                '${monthPaidItems.length}/${monthExpenses.length} pagas (${CurrencyUtils.formatCents(monthPaidCents)})',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  color: Colors.white.withValues(alpha: 0.9),
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.w600,
+                                  fontFeatures: const [
+                                    FontFeature.tabularFigures(),
+                                  ],
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            Text(
+                              isMonthSettled
+                                  ? 'Tudo quitado ✓'
+                                  : 'Falta ${CurrencyUtils.formatCents(monthRemainingCents)}',
+                              style: TextStyle(
+                                color: Colors.white.withValues(alpha: 0.92),
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w700,
+                                fontFeatures: const [
+                                  FontFeature.tabularFigures(),
+                                ],
+                              ),
+                            ),
+                          ],
                         ),
                       ],
                     ),
                   ),
-                ),
-                if (expenses.isNotEmpty) ...[
                   const SizedBox(height: 12),
-                  SegmentedButton<_PersonalStatusTab>(
-                    showSelectedIcon: false,
-                    segments: [
-                      ButtonSegment(
-                        value: _PersonalStatusTab.open,
-                        icon: const Icon(Icons.pending_actions_rounded, size: 16),
-                        label: Text(
-                          'Em aberto (${partitionedAll.openMonthKeys.length})',
-                        ),
-                      ),
-                      ButtonSegment(
-                        value: _PersonalStatusTab.settled,
-                        icon: const Icon(Icons.inventory_2_outlined, size: 16),
-                        label: Text(
-                          'Quitados (${partitionedAll.settledMonthKeys.length})',
-                        ),
-                      ),
-                    ],
-                    selected: {_statusTab},
-                    onSelectionChanged: (sel) => setState(() {
-                      _statusTab = sel.first;
-                      _expandedGroupId = null;
-                      _userCollapsedAll = false;
-                    }),
+                ],
+
+                // ── Barra de Pesquisa (busca em todos os meses) ──
+                TextField(
+                  controller: _searchController,
+                  onChanged: (value) => setState(() => _searchQuery = value),
+                  decoration: InputDecoration(
+                    hintText: 'Buscar em todos os meses (título, cartão, local)...',
+                    prefixIcon: const Icon(Icons.search_rounded, size: 20),
+                    isDense: true,
+                    suffixIcon: _searchQuery.isNotEmpty
+                        ? IconButton(
+                            tooltip: 'Limpar busca',
+                            icon: const Icon(Icons.close, size: 18),
+                            onPressed: () {
+                              _searchController.clear();
+                              setState(() => _searchQuery = '');
+                            },
+                          )
+                        : null,
                   ),
-                  const SizedBox(height: 10),
-                  TextField(
-                    controller: _searchController,
-                    onChanged: (value) => setState(() => _searchQuery = value),
-                    decoration: InputDecoration(
-                      hintText: 'Buscar por descrição, cartão ou local...',
-                      prefixIcon: const Icon(Icons.search_rounded, size: 20),
-                      isDense: true,
-                      suffixIcon: _searchQuery.isNotEmpty
-                          ? IconButton(
-                              tooltip: 'Limpar busca',
-                              icon: const Icon(Icons.close, size: 18),
-                              onPressed: () {
-                                _searchController.clear();
-                                setState(() => _searchQuery = '');
-                              },
-                            )
-                          : null,
-                    ),
-                  ),
-                  const SizedBox(height: 10),
-                  SegmentedButton<_PersonalGroupBy>(
-                    showSelectedIcon: false,
-                    segments: const [
-                      ButtonSegment(
-                        value: _PersonalGroupBy.month,
-                        icon: Icon(Icons.calendar_month_outlined, size: 16),
-                        label: Text('Por Mês'),
-                      ),
-                      ButtonSegment(
-                        value: _PersonalGroupBy.category,
-                        icon: Icon(Icons.category_outlined, size: 16),
-                        label: Text('Por Categoria'),
-                      ),
-                    ],
-                    selected: {_groupBy},
-                    onSelectionChanged: (sel) => setState(() {
-                      _groupBy = sel.first;
-                      _expandedGroupId = null;
-                      _userCollapsedAll = false;
-                    }),
-                  ),
-                  if (hasInstallments) ...[
-                    const SizedBox(height: 8),
-                    Row(
+                ),
+                const SizedBox(height: 10),
+
+                // ── Modo Pesquisa Multi-Mês ──
+                if (isSearching) ...[
+                  SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    child: Row(
                       children: [
                         ChoiceChip(
-                          label: const Text('Todas'),
-                          selected: activeFilter == 'all',
-                          onSelected: (_) =>
-                              setState(() => _selectedFilter = 'all'),
+                          label: const Text('Todos os meses'),
+                          selected: _searchScope == _SearchScope.allMonths,
+                          onSelected: (_) => setState(
+                            () => _searchScope = _SearchScope.allMonths,
+                          ),
                         ),
                         const SizedBox(width: 8),
                         ChoiceChip(
-                          label: const Text('Somente parceladas'),
-                          selected: activeFilter == 'installments',
+                          label: Text(
+                            'Só ${_formatMonthKeyFull(activeMonthKey)}',
+                          ),
+                          selected: _searchScope == _SearchScope.currentMonth,
+                          onSelected: (_) => setState(
+                            () => _searchScope = _SearchScope.currentMonth,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 10,
+                    ),
+                    decoration: BoxDecoration(
+                      color: theme.colorScheme.primaryContainer,
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Flexible(
+                          child: Text(
+                            '$searchTotalCount ${searchTotalCount == 1 ? 'resultado' : 'resultados'} '
+                            'em ${searchMonthKeys.length} ${searchMonthKeys.length == 1 ? 'mês' : 'meses'}',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: theme.textTheme.labelMedium?.copyWith(
+                              color: theme.colorScheme.onPrimaryContainer,
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Text(
+                          CurrencyUtils.formatCents(searchTotalCents),
+                          style: theme.textTheme.labelLarge?.copyWith(
+                            color: theme.colorScheme.onPrimaryContainer,
+                            fontWeight: FontWeight.w900,
+                            fontFeatures: const [FontFeature.tabularFigures()],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  if (searchMonthKeys.isEmpty)
+                    Card(
+                      child: Padding(
+                        padding: const EdgeInsets.all(28),
+                        child: Column(
+                          children: [
+                            Icon(
+                              Icons.search_off_rounded,
+                              size: 44,
+                              color: theme.colorScheme.onSurfaceVariant,
+                            ),
+                            const SizedBox(height: 8),
+                            Text(
+                              'Nenhum resultado encontrado para "$query".',
+                              textAlign: TextAlign.center,
+                              style: theme.textTheme.bodyMedium?.copyWith(
+                                color: theme.colorScheme.onSurfaceVariant,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    )
+                  else
+                    for (final mKey in searchMonthKeys) ...[
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(4, 6, 4, 6),
+                        child: Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            Text(
+                              '${_formatMonthKeyFull(mKey).toUpperCase()}'
+                              '${settledSet.contains(mKey) ? ' · QUITADO ✓' : ''}',
+                              style: theme.textTheme.labelSmall?.copyWith(
+                                fontWeight: FontWeight.w800,
+                                letterSpacing: 0.5,
+                                color: theme.colorScheme.onSurfaceVariant,
+                              ),
+                            ),
+                            Text(
+                              '${searchGrouped[mKey]!.length} ${searchGrouped[mKey]!.length == 1 ? 'item' : 'itens'}',
+                              style: theme.textTheme.labelSmall?.copyWith(
+                                fontWeight: FontWeight.w700,
+                                color: theme.colorScheme.onSurfaceVariant,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      Card(
+                        clipBehavior: Clip.antiAlias,
+                        child: Column(
+                          children: [
+                            for (
+                              var i = 0;
+                              i < searchGrouped[mKey]!.length;
+                              i++
+                            ) ...[
+                              if (i > 0)
+                                Divider(
+                                  height: 1,
+                                  color: theme.colorScheme.outlineVariant
+                                      .withValues(alpha: 0.65),
+                                ),
+                              _ExpenseStripeRow(
+                                expense: searchGrouped[mKey]![i],
+                                isStriped: i.isOdd,
+                                dateFormat: dateFormat,
+                                highlightQuery: query,
+                                onTogglePaid: () =>
+                                    _togglePaid(searchGrouped[mKey]![i]),
+                                onView: () => context.push(
+                                  '/expense-detail',
+                                  extra: ExpenseDetailArgs(
+                                    expense: searchGrouped[mKey]![i],
+                                  ),
+                                ),
+                                onEdit: () => context.push(
+                                  '/expense-form',
+                                  extra: ExpenseFormArgs(
+                                    existing: searchGrouped[mKey]![i],
+                                  ),
+                                ),
+                                onOpenLocation:
+                                    searchGrouped[mKey]![i].hasLocation
+                                    ? () => ref
+                                          .read(locationServiceProvider)
+                                          .openInMaps(
+                                            searchGrouped[mKey]![i].location!,
+                                          )
+                                    : null,
+                              ),
+                            ],
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                    ],
+                ] else ...[
+                  // ── Modo Visualização Direta do Mês ──
+                  SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    child: Row(
+                      children: [
+                        ChoiceChip(
+                          label: const Text('Todas'),
+                          selected: _monthFilter == _MonthFilter.all,
                           onSelected: (_) =>
-                              setState(() => _selectedFilter = 'installments'),
+                              setState(() => _monthFilter = _MonthFilter.all),
+                        ),
+                        const SizedBox(width: 8),
+                        ChoiceChip(
+                          label: const Text('Em aberto'),
+                          selected: _monthFilter == _MonthFilter.open,
+                          onSelected: (_) =>
+                              setState(() => _monthFilter = _MonthFilter.open),
+                        ),
+                        const SizedBox(width: 8),
+                        ChoiceChip(
+                          label: const Text('Pagas'),
+                          selected: _monthFilter == _MonthFilter.paid,
+                          onSelected: (_) =>
+                              setState(() => _monthFilter = _MonthFilter.paid),
+                        ),
+                        const SizedBox(width: 8),
+                        ChoiceChip(
+                          label: const Text('Parceladas'),
+                          selected: _monthFilter == _MonthFilter.installments,
+                          onSelected: (_) => setState(
+                            () => _monthFilter = _MonthFilter.installments,
+                          ),
                         ),
                       ],
                     ),
-                  ],
+                  ),
+                  const SizedBox(height: 12),
+                  if (visibleMonthExpenses.isEmpty)
+                    Card(
+                      child: Padding(
+                        padding: const EdgeInsets.all(28),
+                        child: Text(
+                          'Nenhuma despesa encontrada neste filtro em ${_formatMonthKeyFull(activeMonthKey)}.',
+                          textAlign: TextAlign.center,
+                          style: theme.textTheme.bodyMedium?.copyWith(
+                            color: theme.colorScheme.onSurfaceVariant,
+                          ),
+                        ),
+                      ),
+                    )
+                  else
+                    Card(
+                      clipBehavior: Clip.antiAlias,
+                      child: Column(
+                        children: [
+                          for (
+                            var i = 0;
+                            i < visibleMonthExpenses.length;
+                            i++
+                          ) ...[
+                            if (i > 0)
+                              Divider(
+                                height: 1,
+                                color: theme.colorScheme.outlineVariant
+                                    .withValues(alpha: 0.65),
+                              ),
+                            _ExpenseStripeRow(
+                              expense: visibleMonthExpenses[i],
+                              isStriped: i.isOdd,
+                              dateFormat: dateFormat,
+                              onTogglePaid: () =>
+                                  _togglePaid(visibleMonthExpenses[i]),
+                              onView: () => context.push(
+                                '/expense-detail',
+                                extra: ExpenseDetailArgs(
+                                  expense: visibleMonthExpenses[i],
+                                ),
+                              ),
+                              onEdit: () => context.push(
+                                '/expense-form',
+                                extra: ExpenseFormArgs(
+                                  existing: visibleMonthExpenses[i],
+                                ),
+                              ),
+                              onOpenLocation:
+                                  visibleMonthExpenses[i].hasLocation
+                                  ? () => ref
+                                        .read(locationServiceProvider)
+                                        .openInMaps(
+                                          visibleMonthExpenses[i].location!,
+                                        )
+                                  : null,
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
                 ],
-                const SizedBox(height: 14),
-                if (expenses.isEmpty)
-                  Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 48),
-                    child: Column(
-                      children: [
-                        Icon(
-                          Icons.receipt_long_outlined,
-                          size: 56,
-                          color: theme.colorScheme.primary,
-                        ),
-                        const SizedBox(height: 12),
-                        Text(
-                          'Nenhuma despesa individual ainda',
-                          textAlign: TextAlign.center,
-                          style: theme.textTheme.titleMedium?.copyWith(
-                            fontWeight: FontWeight.bold,
-                          ),
-                        ),
-                        const SizedBox(height: 6),
-                        Text(
-                          'Toque em "Nova despesa" para registrar seu primeiro gasto — funciona até offline.',
-                          textAlign: TextAlign.center,
-                          style: theme.textTheme.bodyMedium?.copyWith(
-                            color: theme.colorScheme.onSurfaceVariant,
-                          ),
-                        ),
-                      ],
-                    ),
-                  )
-                else if (groups.isEmpty)
-                  Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 40),
-                    child: Column(
-                      children: [
-                        Icon(
-                          Icons.search_off_rounded,
-                          size: 48,
-                          color: theme.colorScheme.onSurfaceVariant,
-                        ),
-                        const SizedBox(height: 10),
-                        Text(
-                          _statusTab == _PersonalStatusTab.open
-                              ? 'Nenhum mês com despesas em aberto!'
-                              : 'Nenhum mês 100% quitado ainda.',
-                          textAlign: TextAlign.center,
-                          style: theme.textTheme.bodyMedium?.copyWith(
-                            color: theme.colorScheme.onSurfaceVariant,
-                          ),
-                        ),
-                      ],
-                    ),
-                  )
-                else
-                  for (var groupIdx = 0; groupIdx < groups.length; groupIdx++)
-                    _AccordionGroupCard(
-                      group: groups[groupIdx],
-                      isStriped: groupIdx.isOdd,
-                      isExpanded: activeExpandedId == groups[groupIdx].id,
-                      groupBy: _groupBy,
-                      dateFormat: dateFormat,
-                      onToggle: () {
-                        final groupId = groups[groupIdx].id;
-                        setState(() {
-                          if (activeExpandedId == groupId) {
-                            _expandedGroupId = null;
-                            _userCollapsedAll = true;
-                          } else {
-                            _expandedGroupId = groupId;
-                            _userCollapsedAll = false;
-                          }
-                        });
-                      },
-                      onViewExpense: (expense) => context.push(
-                        '/expense-detail',
-                        extra: ExpenseDetailArgs(expense: expense),
-                      ),
-                      onEditExpense: (expense) => context.push(
-                        '/expense-form',
-                        extra: ExpenseFormArgs(existing: expense),
-                      ),
-                      onTogglePaidExpense: (expense) {
-                        final user = ref.read(authStateProvider).value;
-                        if (user == null) return;
-                        final nextPaid = !expense.isPaid;
-                        ref
-                            .read(expenseRepositoryProvider)
-                            .toggleExpensePaid(
-                              ownerId: user.uid,
-                              expenseId: expense.id,
-                              isPaid: nextPaid,
-                            );
-                        if (!nextPaid) {
-                          final startDay = ref
-                              .read(appSettingsProvider)
-                              .financialMonthStartDay;
-                          final period = FinancialPeriod.currentMonth(
-                            expense.date,
-                            startDay,
-                          );
-                          ref
-                              .read(monthlyClosureRepositoryProvider)
-                              .clearManualClosure(
-                                userId: user.uid,
-                                year: period.year,
-                                month: period.month,
-                              );
-                        }
-                      },
-                      onDeleteExpense: (expense) =>
-                          _confirmDelete(context, expense, expenses),
-                      onOpenReceipt: (expense) =>
-                          context.push('/receipt-viewer', extra: expense),
-                      onOpenLocation: (expense) => ref
-                          .read(locationServiceProvider)
-                          .openInMaps(expense.location!),
-                    ),
               ],
             ),
           ),
@@ -626,214 +894,25 @@ class _PersonalExpensesTabState extends ConsumerState<PersonalExpensesTab> {
   }
 }
 
-class _AccordionGroupCard extends StatelessWidget {
-  const _AccordionGroupCard({
-    required this.group,
-    required this.isStriped,
-    required this.isExpanded,
-    required this.groupBy,
-    required this.dateFormat,
-    required this.onToggle,
-    required this.onViewExpense,
-    required this.onEditExpense,
-    required this.onTogglePaidExpense,
-    required this.onDeleteExpense,
-    required this.onOpenReceipt,
-    required this.onOpenLocation,
-  });
-
-  final _ExpenseAccordionGroup group;
-  final bool isStriped;
-  final bool isExpanded;
-  final _PersonalGroupBy groupBy;
-  final DateFormat dateFormat;
-  final VoidCallback onToggle;
-  final ValueChanged<Expense> onViewExpense;
-  final ValueChanged<Expense> onEditExpense;
-  final ValueChanged<Expense> onTogglePaidExpense;
-  final ValueChanged<Expense> onDeleteExpense;
-  final ValueChanged<Expense> onOpenReceipt;
-  final ValueChanged<Expense> onOpenLocation;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final headerBgColor = isStriped
-        ? AppTheme.stripeColor(theme.brightness)
-        : theme.colorScheme.surface;
-
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 10),
-      child: Card(
-        clipBehavior: Clip.antiAlias,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(20),
-          side: BorderSide(
-            color: isExpanded
-                ? theme.colorScheme.primary.withValues(alpha: 0.65)
-                : theme.colorScheme.outlineVariant,
-            width: isExpanded ? 1.4 : 1,
-          ),
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Material(
-              color: headerBgColor,
-              child: InkWell(
-                onTap: onToggle,
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 14,
-                    vertical: 14,
-                  ),
-                  child: Row(
-                    children: [
-                      Container(
-                        width: 42,
-                        height: 42,
-                        decoration: BoxDecoration(
-                          color: isExpanded
-                              ? theme.colorScheme.primaryContainer
-                              : (isStriped
-                                    ? theme.colorScheme.surface
-                                    : theme.colorScheme.surfaceContainerHigh),
-                          borderRadius: BorderRadius.circular(14),
-                        ),
-                        child: Icon(
-                          group.icon,
-                          size: 20,
-                          color: isExpanded
-                              ? theme.colorScheme.onPrimaryContainer
-                              : theme.colorScheme.onSurfaceVariant,
-                        ),
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              group.title,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: theme.textTheme.titleSmall?.copyWith(
-                                fontWeight: FontWeight.w700,
-                              ),
-                            ),
-                            const SizedBox(height: 2),
-                            Text(
-                              group.subtitle,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: theme.textTheme.bodySmall?.copyWith(
-                                color: theme.colorScheme.onSurfaceVariant,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                      const SizedBox(width: 10),
-                      Column(
-                        crossAxisAlignment: CrossAxisAlignment.end,
-                        children: [
-                          Text(
-                            CurrencyUtils.formatCents(group.totalCents),
-                            maxLines: 1,
-                            style: theme.textTheme.titleSmall?.copyWith(
-                              fontWeight: FontWeight.w800,
-                              fontFeatures: const [
-                                FontFeature.tabularFigures(),
-                              ],
-                            ),
-                          ),
-                          const SizedBox(height: 2),
-                          AnimatedRotation(
-                            turns: isExpanded ? 0.5 : 0.0,
-                            duration: const Duration(milliseconds: 200),
-                            child: Icon(
-                              Icons.expand_more_rounded,
-                              size: 20,
-                              color: theme.colorScheme.primary,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ),
-            AnimatedSize(
-              duration: const Duration(milliseconds: 220),
-              curve: Curves.easeInOut,
-              alignment: Alignment.topCenter,
-              child: isExpanded
-                  ? Column(
-                      children: [
-                        Divider(
-                          height: 1,
-                          color: theme.colorScheme.outlineVariant,
-                        ),
-                        for (var i = 0; i < group.expenses.length; i++) ...[
-                          if (i > 0)
-                            Divider(
-                              height: 1,
-                              color: theme.colorScheme.outlineVariant
-                                  .withValues(alpha: 0.65),
-                            ),
-                          _AccordionExpenseRow(
-                            expense: group.expenses[i],
-                            isStriped: i.isOdd,
-                            showCategory: groupBy == _PersonalGroupBy.month,
-                            dateFormat: dateFormat,
-                            onView: () => onViewExpense(group.expenses[i]),
-                            onEdit: () => onEditExpense(group.expenses[i]),
-                            onTogglePaid: () =>
-                                onTogglePaidExpense(group.expenses[i]),
-                            onDelete: () => onDeleteExpense(group.expenses[i]),
-                            onOpenReceipt: group.expenses[i].hasReceipt
-                                ? () => onOpenReceipt(group.expenses[i])
-                                : null,
-                            onOpenLocation: group.expenses[i].hasLocation
-                                ? () => onOpenLocation(group.expenses[i])
-                                : null,
-                          ),
-                        ],
-                      ],
-                    )
-                  : const SizedBox.shrink(),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _AccordionExpenseRow extends StatelessWidget {
-  const _AccordionExpenseRow({
+class _ExpenseStripeRow extends StatelessWidget {
+  const _ExpenseStripeRow({
     required this.expense,
     required this.isStriped,
-    required this.showCategory,
     required this.dateFormat,
+    required this.onTogglePaid,
     required this.onView,
     required this.onEdit,
-    required this.onTogglePaid,
-    required this.onDelete,
-    this.onOpenReceipt,
+    this.highlightQuery = '',
     this.onOpenLocation,
   });
 
   final Expense expense;
   final bool isStriped;
-  final bool showCategory;
   final DateFormat dateFormat;
+  final VoidCallback onTogglePaid;
   final VoidCallback onView;
   final VoidCallback onEdit;
-  final VoidCallback onTogglePaid;
-  final VoidCallback onDelete;
-  final VoidCallback? onOpenReceipt;
+  final String highlightQuery;
   final VoidCallback? onOpenLocation;
 
   @override
@@ -846,18 +925,18 @@ class _AccordionExpenseRow extends StatelessWidget {
     final rowBgColor = isStriped
         ? AppTheme.stripeColor(theme.brightness)
         : theme.colorScheme.surface;
-    final metaParts = <String>[
-      if (showCategory) expense.categoryLabel,
+    final metaText = [
+      expense.categoryLabel,
       dateFormat.format(expense.date),
       if (expense.paymentMethodName != null) expense.paymentMethodName!,
-    ];
+    ].join(' • ');
 
     return Material(
       color: rowBgColor,
       child: InkWell(
         onTap: onView,
         child: Padding(
-          padding: const EdgeInsets.fromLTRB(10, 10, 6, 10),
+          padding: const EdgeInsets.fromLTRB(10, 11, 6, 11),
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -869,7 +948,7 @@ class _AccordionExpenseRow extends StatelessWidget {
                   borderRadius: BorderRadius.circular(10),
                   onTap: onTogglePaid,
                   child: Padding(
-                    padding: const EdgeInsets.all(6),
+                    padding: const EdgeInsets.all(5),
                     child: AnimatedContainer(
                       duration: const Duration(milliseconds: 150),
                       width: 22,
@@ -901,39 +980,54 @@ class _AccordionExpenseRow extends StatelessWidget {
               ),
               const SizedBox(width: 4),
               Container(
-                width: 34,
-                height: 34,
+                width: 36,
+                height: 36,
                 decoration: BoxDecoration(
                   color: isStriped
                       ? theme.colorScheme.surface
                       : theme.colorScheme.surfaceContainerHigh,
-                  borderRadius: BorderRadius.circular(10),
+                  borderRadius: BorderRadius.circular(11),
                 ),
                 child: Icon(
                   expense.categoryIcon,
-                  size: 17,
+                  size: 18,
                   color: expense.isPaid
                       ? theme.colorScheme.primary.withValues(alpha: 0.55)
                       : theme.colorScheme.primary,
                 ),
               ),
-            const SizedBox(width: 10),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      Expanded(
-                        child: Text(
-                          expense.title,
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Expanded(
+                          child: _HighlightedText(
+                            text: expense.title,
+                            query: highlightQuery,
+                            maxLines: 1,
+                            style: theme.textTheme.bodyMedium?.copyWith(
+                              fontWeight: FontWeight.w700,
+                              decoration: expense.isPaid
+                                  ? TextDecoration.lineThrough
+                                  : null,
+                              color: expense.isPaid
+                                  ? theme.colorScheme.onSurface.withValues(
+                                      alpha: 0.6,
+                                    )
+                                  : theme.colorScheme.onSurface,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Text(
+                          CurrencyUtils.formatCents(expense.totalAmountInCents),
                           maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
                           style: theme.textTheme.bodyMedium?.copyWith(
-                            fontWeight: FontWeight.w700,
-                            decoration: expense.isPaid
-                                ? TextDecoration.lineThrough
-                                : null,
+                            fontWeight: FontWeight.w800,
+                            fontFeatures: const [FontFeature.tabularFigures()],
                             color: expense.isPaid
                                 ? theme.colorScheme.onSurface.withValues(
                                     alpha: 0.6,
@@ -941,132 +1035,194 @@ class _AccordionExpenseRow extends StatelessWidget {
                                 : theme.colorScheme.onSurface,
                           ),
                         ),
-                      ),
-                      const SizedBox(width: 8),
-                      Text(
-                        CurrencyUtils.formatCents(expense.totalAmountInCents),
-                        maxLines: 1,
-                        style: theme.textTheme.bodyMedium?.copyWith(
-                          fontWeight: FontWeight.w800,
-                          fontFeatures: const [FontFeature.tabularFigures()],
-                          color: expense.isPaid
-                              ? theme.colorScheme.onSurface.withValues(
-                                  alpha: 0.6,
-                                )
-                              : theme.colorScheme.onSurface,
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 2),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: Text(
-                          metaParts.join(' • '),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: theme.textTheme.bodySmall?.copyWith(
-                            color: theme.colorScheme.onSurfaceVariant,
-                          ),
-                        ),
-                      ),
-                      if (expense.isInstallment) ...[
-                        const SizedBox(width: 6),
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 6,
-                            vertical: 2,
-                          ),
-                          decoration: BoxDecoration(
-                            color: theme.colorScheme.secondaryContainer,
-                            borderRadius: BorderRadius.circular(8),
-                          ),
-                          child: Text(
-                            expense.installmentLabel!,
-                            style: theme.textTheme.labelSmall?.copyWith(
-                              fontWeight: FontWeight.bold,
-                              color: theme.colorScheme.onSecondaryContainer,
+                      ],
+                    ),
+                    const SizedBox(height: 2),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: _HighlightedText(
+                            text: metaText,
+                            query: highlightQuery,
+                            maxLines: 1,
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              color: theme.colorScheme.onSurfaceVariant,
                             ),
                           ),
                         ),
-                      ],
-                    ],
-                  ),
-                  if (expense.hasLocation) ...[
-                    const SizedBox(height: 4),
-                    InkWell(
-                      borderRadius: BorderRadius.circular(6),
-                      onTap: onOpenLocation,
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(
-                            expense.location!.isAddressPending
-                                ? Icons.gps_fixed_rounded
-                                : Icons.location_on_outlined,
-                            size: 13,
-                            color: theme.colorScheme.primary,
-                          ),
-                          const SizedBox(width: 4),
-                          Flexible(
+                        if (expense.isInstallment) ...[
+                          const SizedBox(width: 6),
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 6,
+                              vertical: 2,
+                            ),
+                            decoration: BoxDecoration(
+                              color: theme.colorScheme.secondaryContainer,
+                              borderRadius: BorderRadius.circular(8),
+                            ),
                             child: Text(
-                              expense.location!.displayTitle,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
+                              expense.installmentLabel!,
                               style: theme.textTheme.labelSmall?.copyWith(
-                                color: theme.colorScheme.primary,
-                                fontWeight: FontWeight.w600,
+                                fontWeight: FontWeight.bold,
+                                color: theme.colorScheme.onSecondaryContainer,
                               ),
                             ),
                           ),
                         ],
-                      ),
+                      ],
                     ),
+                    if (expense.hasLocation) ...[
+                      const SizedBox(height: 4),
+                      InkWell(
+                        borderRadius: BorderRadius.circular(6),
+                        onTap: onOpenLocation,
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              expense.location!.isAddressPending
+                                  ? Icons.gps_fixed_rounded
+                                  : Icons.location_on_outlined,
+                              size: 13,
+                              color: theme.colorScheme.primary,
+                            ),
+                            const SizedBox(width: 4),
+                            Flexible(
+                              child: _HighlightedText(
+                                text: expense.location!.displayTitle,
+                                query: highlightQuery,
+                                maxLines: 1,
+                                style: theme.textTheme.labelSmall?.copyWith(
+                                  color: theme.colorScheme.primary,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
                   ],
+                ),
+              ),
+              const SizedBox(width: 2),
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  IconButton(
+                    tooltip: 'Visualizar detalhes',
+                    visualDensity: VisualDensity.compact,
+                    constraints: const BoxConstraints(
+                      minWidth: 32,
+                      minHeight: 32,
+                    ),
+                    padding: EdgeInsets.zero,
+                    icon: Icon(
+                      Icons.visibility_outlined,
+                      size: 18,
+                      color: theme.colorScheme.primary,
+                    ),
+                    onPressed: onView,
+                  ),
+                  IconButton(
+                    tooltip: 'Editar despesa',
+                    visualDensity: VisualDensity.compact,
+                    constraints: const BoxConstraints(
+                      minWidth: 32,
+                      minHeight: 32,
+                    ),
+                    padding: EdgeInsets.zero,
+                    icon: Icon(
+                      Icons.edit_outlined,
+                      size: 18,
+                      color: theme.colorScheme.onSurfaceVariant,
+                    ),
+                    onPressed: onEdit,
+                  ),
                 ],
               ),
-            ),
-            const SizedBox(width: 2),
-            Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                IconButton(
-                  tooltip: 'Visualizar detalhes',
-                  visualDensity: VisualDensity.compact,
-                  constraints: const BoxConstraints(
-                    minWidth: 32,
-                    minHeight: 32,
-                  ),
-                  padding: EdgeInsets.zero,
-                  icon: Icon(
-                    Icons.visibility_outlined,
-                    size: 18,
-                    color: theme.colorScheme.primary,
-                  ),
-                  onPressed: onView,
-                ),
-                IconButton(
-                  tooltip: 'Editar despesa',
-                  visualDensity: VisualDensity.compact,
-                  constraints: const BoxConstraints(
-                    minWidth: 32,
-                    minHeight: 32,
-                  ),
-                  padding: EdgeInsets.zero,
-                  icon: Icon(
-                    Icons.edit_outlined,
-                    size: 18,
-                    color: theme.colorScheme.onSurfaceVariant,
-                  ),
-                  onPressed: onEdit,
-                ),
-              ],
-            ),
-          ],
+            ],
+          ),
         ),
       ),
-    ),
+    );
+  }
+}
+
+class _HighlightedText extends StatelessWidget {
+  const _HighlightedText({
+    required this.text,
+    required this.query,
+    required this.style,
+    this.maxLines = 1,
+  });
+
+  final String text;
+  final String query;
+  final TextStyle? style;
+  final int maxLines;
+
+  @override
+  Widget build(BuildContext context) {
+    final trimmed = query.trim();
+    if (trimmed.isEmpty) {
+      return Text(
+        text,
+        maxLines: maxLines,
+        overflow: TextOverflow.ellipsis,
+        style: style,
+      );
+    }
+
+    final lowerText = text.toLowerCase();
+    final lowerQuery = trimmed.toLowerCase();
+    final matchIndex = lowerText.indexOf(lowerQuery);
+    if (matchIndex < 0) {
+      return Text(
+        text,
+        maxLines: maxLines,
+        overflow: TextOverflow.ellipsis,
+        style: style,
+      );
+    }
+
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final highlightBg = isDark
+        ? const Color(0xFFFACC15).withValues(alpha: 0.28)
+        : const Color(0xFFFEF08A);
+    final highlightFg = isDark
+        ? const Color(0xFFFEF08A)
+        : const Color(0xFF713F12);
+
+    final spans = <TextSpan>[];
+    var start = 0;
+    var index = matchIndex;
+    while (index >= 0) {
+      if (index > start) {
+        spans.add(TextSpan(text: text.substring(start, index)));
+      }
+      spans.add(
+        TextSpan(
+          text: text.substring(index, index + trimmed.length),
+          style: TextStyle(
+            backgroundColor: highlightBg,
+            color: highlightFg,
+            fontWeight: FontWeight.w800,
+          ),
+        ),
+      );
+      start = index + trimmed.length;
+      index = lowerText.indexOf(lowerQuery, start);
+    }
+    if (start < text.length) {
+      spans.add(TextSpan(text: text.substring(start)));
+    }
+
+    return Text.rich(
+      TextSpan(style: style, children: spans),
+      maxLines: maxLines,
+      overflow: TextOverflow.ellipsis,
     );
   }
 }
