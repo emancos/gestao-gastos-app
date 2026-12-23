@@ -567,13 +567,8 @@ class _ExpenseFormScreenState extends ConsumerState<ExpenseFormScreen> {
   }
 
   bool _isLocationRequiredFor(PaymentMethod? selectedMethod) {
-    if (!ExpenseLocation.isRequiredForPaymentMethod(selectedMethod?.type)) {
-      return false;
-    }
-    if (!_isEditing) return true;
-    // Em edições, exige se a despesa já tinha local ou se mudou para cartão.
-    final changedMethod = widget.existing?.paymentMethodId != selectedMethod?.id;
-    return changedMethod || widget.existing?.hasLocation == true;
+    // Localização é obrigatória para todas as despesas (individuais e em grupo).
+    return true;
   }
 
   Future<void> _quickAddCategory() async {
@@ -660,7 +655,29 @@ class _ExpenseFormScreenState extends ConsumerState<ExpenseFormScreen> {
   }
 
   Future<void> _save(List<PaymentMethod> availableMethods) async {
-    if (!_formKey.currentState!.validate()) return;
+    final formValid = _formKey.currentState!.validate();
+
+    PaymentMethod? selectedMethod;
+    for (final m in availableMethods) {
+      if (m.id == _selectedPaymentMethodId) {
+        selectedMethod = m;
+        break;
+      }
+    }
+
+    final missingLocation = _isLocationRequiredFor(selectedMethod) && _location == null;
+    if (missingLocation != _locationValidationError) {
+      setState(() => _locationValidationError = missingLocation);
+    }
+
+    if (!formValid) {
+      if (selectedMethod == null) {
+        _showError('Selecione uma forma de pagamento obrigatória.');
+      } else if (missingLocation) {
+        _showError('Preencha os campos obrigatórios destacados em vermelho.');
+      }
+      return;
+    }
 
     final currentUser = ref.read(authStateProvider).value;
     final appUser = ref.read(currentAppUserProvider).value;
@@ -669,6 +686,19 @@ class _ExpenseFormScreenState extends ConsumerState<ExpenseFormScreen> {
     final totalCents = _parsedTotalCents;
     if (totalCents <= 0) {
       _showError('Informe um valor total maior que zero.');
+      return;
+    }
+
+    if (selectedMethod == null) {
+      _showError('Selecione uma forma de pagamento.');
+      return;
+    }
+
+    if (missingLocation) {
+      setState(() => _locationValidationError = true);
+      _showError(
+        'A localização é obrigatória. Use sua posição atual (GPS), Casa ou pesquise no mapa.',
+      );
       return;
     }
 
@@ -705,29 +735,9 @@ class _ExpenseFormScreenState extends ConsumerState<ExpenseFormScreen> {
       return;
     }
 
-    PaymentMethod? selectedMethod;
-    for (final m in availableMethods) {
-      if (m.id == _selectedPaymentMethodId) {
-        selectedMethod = m;
-        break;
-      }
-    }
-
-    if (_isLocationRequiredFor(selectedMethod) && _location == null) {
-      setState(() => _locationValidationError = true);
-      _showError(
-        'A localização é obrigatória para pagamentos com cartão. '
-        'Use sua posição atual (GPS) ou pesquise um local.',
-      );
-      return;
-    }
-
     final String? methodOwnerId;
     final String? methodOwnerName;
-    if (selectedMethod == null) {
-      methodOwnerId = null;
-      methodOwnerName = null;
-    } else if (_isGroup) {
+    if (_isGroup) {
       methodOwnerId = selectedMethod.ownerMemberId;
       methodOwnerName = selectedMethod.ownerMemberId != null
           ? widget.group!.memberName(selectedMethod.ownerMemberId!)
@@ -813,9 +823,9 @@ class _ExpenseFormScreenState extends ConsumerState<ExpenseFormScreen> {
             totalAmountInCents: item.amountInCents,
             date: item.dueDate,
             paidByUserId: _isGroup ? _paidByUserId : currentUser.uid,
-            paymentMethodId: selectedMethod?.id,
-            paymentMethodName: selectedMethod?.name,
-            paymentMethodType: selectedMethod?.type.name,
+            paymentMethodId: selectedMethod.id,
+            paymentMethodName: selectedMethod.name,
+            paymentMethodType: selectedMethod.type.name,
             paymentMethodOwnerId: methodOwnerId,
             paymentMethodOwnerName: methodOwnerName,
             installmentGroupId: installmentGroupId,
@@ -907,7 +917,7 @@ class _ExpenseFormScreenState extends ConsumerState<ExpenseFormScreen> {
     final isPaid = _isEditing
         ? widget.existing!.isPaid
         : Expense.defaultPaidForPaymentMethod(
-            paymentMethodType: selectedMethod?.type.name,
+            paymentMethodType: selectedMethod.type.name,
             isInstallment: false,
           );
     final paidAt = _isEditing
@@ -927,9 +937,9 @@ class _ExpenseFormScreenState extends ConsumerState<ExpenseFormScreen> {
       totalAmountInCents: totalCents,
       date: _selectedDate,
       paidByUserId: _isGroup ? _paidByUserId : currentUser.uid,
-      paymentMethodId: selectedMethod?.id,
-      paymentMethodName: selectedMethod?.name,
-      paymentMethodType: selectedMethod?.type.name,
+      paymentMethodId: selectedMethod.id,
+      paymentMethodName: selectedMethod.name,
+      paymentMethodType: selectedMethod.type.name,
       paymentMethodOwnerId: methodOwnerId,
       paymentMethodOwnerName: methodOwnerName,
       installmentGroupId: widget.existing?.installmentGroupId,
@@ -1138,8 +1148,8 @@ class _ExpenseFormScreenState extends ConsumerState<ExpenseFormScreen> {
           _isEditing
               ? 'Editar despesa'
               : _isGroup
-              ? 'Despesa • ${widget.group!.name}'
-              : 'Nova despesa pessoal',
+              ? 'Nova despesa · ${widget.group!.name}'
+              : 'Nova despesa',
         ),
       ),
       body: Center(
@@ -1148,445 +1158,672 @@ class _ExpenseFormScreenState extends ConsumerState<ExpenseFormScreen> {
           child: Form(
             key: _formKey,
             child: ListView(
-              padding: const EdgeInsets.fromLTRB(16, 16, 16, 36),
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 36),
               children: [
-            if (_isEditing && widget.existing!.isInstallment) ...[
-              Card(
-                color: theme.colorScheme.secondaryContainer,
-                child: Padding(
-                  padding: const EdgeInsets.all(12),
-                  child: Row(
-                    children: [
-                      Icon(
-                        Icons.calendar_month_outlined,
-                        color: theme.colorScheme.onSecondaryContainer,
-                      ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: Text(
-                          'Editando parcela ${widget.existing!.installmentLabel}'
-                          '${widget.existing!.purchaseTotalInCents != null ? ' (compra total de ${CurrencyUtils.formatCents(widget.existing!.purchaseTotalInCents!)})' : ''}.',
-                          style: theme.textTheme.bodySmall?.copyWith(
+                if (_isEditing && widget.existing!.isInstallment) ...[
+                  Card(
+                    color: theme.colorScheme.secondaryContainer,
+                    child: Padding(
+                      padding: const EdgeInsets.all(12),
+                      child: Row(
+                        children: [
+                          Icon(
+                            Icons.calendar_month_outlined,
                             color: theme.colorScheme.onSecondaryContainer,
-                            fontWeight: FontWeight.w600,
                           ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Text(
+                              'Editando parcela ${widget.existing!.installmentLabel}'
+                              '${widget.existing!.purchaseTotalInCents != null ? ' (compra total de ${CurrencyUtils.formatCents(widget.existing!.purchaseTotalInCents!)})' : ''}.',
+                              style: theme.textTheme.bodySmall?.copyWith(
+                                color: theme.colorScheme.onSecondaryContainer,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                ],
+
+                // ── Hero Card: Valor Total * + À vista / Parcelado ──
+                Container(
+                  decoration: BoxDecoration(
+                    gradient: AppTheme.heroGradient(theme.brightness),
+                    borderRadius: BorderRadius.circular(24),
+                    boxShadow: [
+                      BoxShadow(
+                        color: const Color(0xFF1D4ED8).withValues(
+                          alpha: theme.brightness == Brightness.dark
+                              ? 0.28
+                              : 0.20,
                         ),
+                        blurRadius: 18,
+                        offset: const Offset(0, 8),
                       ),
                     ],
                   ),
-                ),
-              ),
-              const SizedBox(height: 16),
-            ],
-            TextFormField(
-              controller: _titleController,
-              textCapitalization: TextCapitalization.sentences,
-              decoration: const InputDecoration(
-                labelText: 'Descrição (ex: Mercado, TV Online, Pizza)',
-                prefixIcon: Icon(Icons.description_outlined),
-              ),
-              validator: (value) {
-                if (value == null || value.trim().length < 2) {
-                  return 'Informe uma descrição para a despesa.';
-                }
-                return null;
-              },
-            ),
-            const SizedBox(height: 16),
-            if (!_isEditing && _isInstallment) ...[
-              SegmentedButton<bool>(
-                showSelectedIcon: false,
-                segments: const [
-                  ButtonSegment(value: false, label: Text('Valor total')),
-                  ButtonSegment(value: true, label: Text('Valor da parcela')),
-                ],
-                selected: {_inputByInstallmentValue},
-                onSelectionChanged: (selection) =>
-                    _setInputByInstallmentValue(selection.first),
-              ),
-              const SizedBox(height: 12),
-            ],
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Expanded(
-                  flex: 6,
-                  child: TextFormField(
-                    controller: _amountController,
-                    keyboardType: const TextInputType.numberWithOptions(
-                      decimal: true,
-                    ),
-                    onChanged: (_) => setState(() {}),
-                    decoration: InputDecoration(
-                      labelText: !_isEditing && _isInstallment
-                          ? (_inputByInstallmentValue
-                                ? 'Valor da parcela'
-                                : 'Valor total da compra')
-                          : 'Valor total',
-                      hintText: '0,00',
-                      prefixText: 'R\$ ',
-                      suffixIcon: IconButton(
-                        tooltip: 'Abrir calculadora',
-                        icon: const Icon(Icons.calculate_outlined, size: 20),
-                        onPressed: _openAmountCalculator,
-                      ),
-                    ),
-                    validator: (value) {
-                      final parsed = CurrencyUtils.parseToCents(value ?? '');
-                      if (parsed == null || parsed <= 0) {
-                        return 'Valor inválido.';
-                      }
-                      return null;
-                    },
-                  ),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  flex: 4,
-                  child: InkWell(
-                    onTap: _pickDate,
-                    borderRadius: BorderRadius.circular(14),
-                    child: InputDecorator(
-                      decoration: InputDecoration(
-                        labelText: !_isEditing && _isInstallment
-                            ? (_paidInstallmentsCount > 0
-                                  ? 'Última paga'
-                                  : '1ª parcela')
-                            : 'Data',
-                        contentPadding: const EdgeInsets.symmetric(
-                          horizontal: 10,
-                          vertical: 14,
-                        ),
-                        prefixIcon: const Padding(
-                          padding: EdgeInsets.only(left: 10, right: 4),
-                          child: Icon(Icons.calendar_today_outlined, size: 17),
-                        ),
-                        prefixIconConstraints: const BoxConstraints(
-                          minWidth: 0,
-                          minHeight: 0,
-                        ),
-                      ),
-                      child: FittedBox(
-                        fit: BoxFit.scaleDown,
-                        alignment: Alignment.centerLeft,
-                        child: Text(
-                          _dateFormat.format(_selectedDate),
-                          maxLines: 1,
-                          softWrap: false,
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-              ],
-            ),
-            if (!_isEditing && _isInstallment && _parsedTotalCents > 0) ...[
-              const SizedBox(height: 8),
-              Container(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 12,
-                  vertical: 8,
-                ),
-                decoration: BoxDecoration(
-                  color: theme.colorScheme.primaryContainer.withValues(
-                    alpha: 0.7,
-                  ),
-                  borderRadius: BorderRadius.circular(12),
-                ),
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    Flexible(
-                      child: Text(
-                        _inputByInstallmentValue
-                            ? 'Total calculado (${_installmentCount}x):'
-                            : 'Valor por parcela (${_installmentCount}x):',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: theme.textTheme.bodySmall?.copyWith(
-                          color: theme.colorScheme.onPrimaryContainer,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Text(
-                      _inputByInstallmentValue
-                          ? CurrencyUtils.formatCents(_parsedTotalCents)
-                          : CurrencyUtils.formatCents(
-                              (_parsedTotalCents / _installmentCount).round(),
+                  padding: const EdgeInsets.all(16),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          Text(
+                            !_isEditing && _isInstallment
+                                ? (_inputByInstallmentValue
+                                      ? 'Valor da parcela *'
+                                      : 'Valor total da compra *')
+                                : 'Valor total *',
+                            style: TextStyle(
+                              color: Colors.white.withValues(alpha: 0.90),
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w700,
                             ),
-                      style: theme.textTheme.bodySmall?.copyWith(
-                        color: theme.colorScheme.onPrimaryContainer,
-                        fontWeight: FontWeight.w800,
-                        fontFeatures: const [FontFeature.tabularFigures()],
+                          ),
+                          Text(
+                            'Campos com * obrigatórios',
+                            style: TextStyle(
+                              color: Colors.white.withValues(alpha: 0.72),
+                              fontSize: 11,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ],
                       ),
-                    ),
-                  ],
+                      const SizedBox(height: 8),
+                      TextFormField(
+                        controller: _amountController,
+                        keyboardType: const TextInputType.numberWithOptions(
+                          decimal: true,
+                        ),
+                        onChanged: (_) => setState(() {}),
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 26,
+                          fontWeight: FontWeight.w900,
+                          fontFeatures: [FontFeature.tabularFigures()],
+                        ),
+                        cursorColor: Colors.white,
+                        decoration: InputDecoration(
+                          hintText: '0,00',
+                          hintStyle: TextStyle(
+                            color: Colors.white.withValues(alpha: 0.45),
+                            fontSize: 26,
+                            fontWeight: FontWeight.w800,
+                          ),
+                          prefixText: 'R\$ ',
+                          prefixStyle: TextStyle(
+                            color: Colors.white.withValues(alpha: 0.9),
+                            fontSize: 20,
+                            fontWeight: FontWeight.w800,
+                          ),
+                          filled: true,
+                          fillColor: Colors.white.withValues(alpha: 0.14),
+                          errorStyle: const TextStyle(
+                            color: Color(0xFFFECACA),
+                            fontWeight: FontWeight.w700,
+                          ),
+                          enabledBorder: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(16),
+                            borderSide: BorderSide(
+                              color: Colors.white.withValues(alpha: 0.25),
+                            ),
+                          ),
+                          focusedBorder: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(16),
+                            borderSide: const BorderSide(
+                              color: Colors.white,
+                              width: 1.5,
+                            ),
+                          ),
+                          errorBorder: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(16),
+                            borderSide: const BorderSide(
+                              color: Color(0xFFFCA5A5),
+                              width: 1.5,
+                            ),
+                          ),
+                          focusedErrorBorder: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(16),
+                            borderSide: const BorderSide(
+                              color: Color(0xFFFCA5A5),
+                              width: 1.8,
+                            ),
+                          ),
+                          suffixIcon: IconButton(
+                            tooltip: 'Abrir calculadora',
+                            icon: const Icon(
+                              Icons.calculate_outlined,
+                              color: Colors.white,
+                              size: 22,
+                            ),
+                            onPressed: _openAmountCalculator,
+                          ),
+                        ),
+                        validator: (value) {
+                          final parsed = CurrencyUtils.parseToCents(
+                            value ?? '',
+                          );
+                          if (parsed == null || parsed <= 0) {
+                            return 'Informe um valor maior que zero.';
+                          }
+                          return null;
+                        },
+                      ),
+                      if (!_isEditing) ...[
+                        const SizedBox(height: 12),
+                        Container(
+                          padding: const EdgeInsets.all(3),
+                          decoration: BoxDecoration(
+                            color: Colors.black.withValues(alpha: 0.22),
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                          child: Row(
+                            children: [
+                              Expanded(
+                                child: _HeroModeButton(
+                                  label: 'À vista',
+                                  selected: !_isInstallment,
+                                  onTap: () {
+                                    if (!_isInstallment) return;
+                                    setState(() {
+                                      _isInstallment = false;
+                                      _inputByInstallmentValue = false;
+                                      _paidInstallmentsCount = 0;
+                                    });
+                                  },
+                                ),
+                              ),
+                              const SizedBox(width: 4),
+                              Expanded(
+                                child: _HeroModeButton(
+                                  label: _isInstallment
+                                      ? 'Parcelado (${_installmentCount}x)'
+                                      : 'Parcelado',
+                                  selected: _isInstallment,
+                                  onTap: () {
+                                    if (_isInstallment) return;
+                                    setState(() => _isInstallment = true);
+                                  },
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                      if (!_isEditing && _isInstallment) ...[
+                        const SizedBox(height: 10),
+                        Container(
+                          padding: const EdgeInsets.all(3),
+                          decoration: BoxDecoration(
+                            color: Colors.white.withValues(alpha: 0.12),
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                          child: Row(
+                            children: [
+                              Expanded(
+                                child: _HeroModeButton(
+                                  label: 'Informar total',
+                                  selected: !_inputByInstallmentValue,
+                                  onTap: () =>
+                                      _setInputByInstallmentValue(false),
+                                ),
+                              ),
+                              const SizedBox(width: 4),
+                              Expanded(
+                                child: _HeroModeButton(
+                                  label: 'Informar parcela',
+                                  selected: _inputByInstallmentValue,
+                                  onTap: () =>
+                                      _setInputByInstallmentValue(true),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        if (_parsedTotalCents > 0) ...[
+                          const SizedBox(height: 8),
+                          Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: [
+                              Flexible(
+                                child: Text(
+                                  _inputByInstallmentValue
+                                      ? 'Total calculado (${_installmentCount}x):'
+                                      : 'Valor por parcela (${_installmentCount}x):',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    color: Colors.white.withValues(alpha: 0.88),
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              Text(
+                                _inputByInstallmentValue
+                                    ? CurrencyUtils.formatCents(
+                                        _parsedTotalCents,
+                                      )
+                                    : CurrencyUtils.formatCents(
+                                        (_parsedTotalCents / _installmentCount)
+                                            .round(),
+                                      ),
+                                style: const TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w800,
+                                  fontFeatures: [FontFeature.tabularFigures()],
+                                ),
+                              ),
+                            ],
+                          ),
+                        ],
+                      ],
+                    ],
+                  ),
                 ),
-              ),
-            ],
-            const SizedBox(height: 16),
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Expanded(
-                  child: DropdownButtonFormField<String>(
-                    key: ValueKey(
-                      'cat_${categoryOptions.length}_$_selectedCategoryKey',
+                const SizedBox(height: 12),
+
+                // ── Card 1: Descrição * e Categoria ──
+                Card(
+                  child: Padding(
+                    padding: const EdgeInsets.all(14),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        _FormSectionHeader(
+                          title: 'O que você comprou',
+                          badge: 'Obrigatório *',
+                        ),
+                        const SizedBox(height: 10),
+                        TextFormField(
+                          controller: _titleController,
+                          textCapitalization: TextCapitalization.sentences,
+                          decoration: const InputDecoration(
+                            labelText: 'Descrição *',
+                            hintText: 'Ex: Mercado, TV Online, Pizza',
+                            prefixIcon: Icon(Icons.description_outlined),
+                          ),
+                          validator: (value) {
+                            if (value == null || value.trim().length < 2) {
+                              return 'Informe uma descrição para a despesa.';
+                            }
+                            return null;
+                          },
+                        ),
+                        const SizedBox(height: 12),
+                        Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Expanded(
+                              child: DropdownButtonFormField<String>(
+                                key: ValueKey(
+                                  'cat_${categoryOptions.length}_$_selectedCategoryKey',
+                                ),
+                                isExpanded: true,
+                                initialValue: _selectedCategoryKey,
+                                decoration: const InputDecoration(
+                                  labelText: 'Categoria',
+                                  prefixIcon: Icon(Icons.category_outlined),
+                                ),
+                                items: categoryOptions
+                                    .map(
+                                      (option) => DropdownMenuItem<String>(
+                                        value: option.key,
+                                        child: Row(
+                                          children: [
+                                            Icon(option.icon, size: 18),
+                                            const SizedBox(width: 10),
+                                            Expanded(
+                                              child: Text(
+                                                option.label,
+                                                overflow: TextOverflow.ellipsis,
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                    )
+                                    .toList(),
+                                onChanged: (value) {
+                                  if (value == null) return;
+                                  final selected = categoryOptions.firstWhere(
+                                    (o) => o.key == value,
+                                  );
+                                  setState(() {
+                                    _category = selected.builtInCategory;
+                                    _selectedCustomCategory =
+                                        selected.customCategory;
+                                  });
+                                },
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            Padding(
+                              padding: const EdgeInsets.only(top: 4),
+                              child: OutlinedButton.icon(
+                                onPressed: _quickAddCategory,
+                                style: OutlinedButton.styleFrom(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 12,
+                                    vertical: 14,
+                                  ),
+                                ),
+                                icon: const Icon(Icons.add, size: 18),
+                                label: const Text('Nova'),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
                     ),
-                    isExpanded: true,
-                    initialValue: _selectedCategoryKey,
-                    decoration: const InputDecoration(
-                      labelText: 'Categoria',
-                      prefixIcon: Icon(Icons.category_outlined),
-                    ),
-                    items: categoryOptions
-                        .map(
-                          (option) => DropdownMenuItem<String>(
-                            value: option.key,
+                  ),
+                ),
+                const SizedBox(height: 12),
+
+                // ── Card 2: Pagamento * e Data / Vencimento ──
+                Card(
+                  child: Padding(
+                    padding: const EdgeInsets.all(14),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        _FormSectionHeader(
+                          title: 'Pagamento & Vencimento',
+                          badge: 'Obrigatório *',
+                        ),
+                        const SizedBox(height: 10),
+                        Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Expanded(
+                              child: DropdownButtonFormField<String?>(
+                                key: ValueKey(
+                                  'pm_${_isGroup ? widget.group!.id : 'p'}_${paymentMethods.length}_$validPaymentMethodId',
+                                ),
+                                isExpanded: true,
+                                initialValue: validPaymentMethodId,
+                                decoration: InputDecoration(
+                                  labelText: _isGroup
+                                      ? 'Forma de pagamento (Grupo) *'
+                                      : 'Forma de pagamento *',
+                                  prefixIcon: const Icon(
+                                    Icons.credit_card_outlined,
+                                  ),
+                                ),
+                                items: [
+                                  const DropdownMenuItem<String?>(
+                                    value: null,
+                                    child: Text('Selecione...'),
+                                  ),
+                                  ...paymentMethods.map(
+                                    (method) => DropdownMenuItem<String?>(
+                                      value: method.id,
+                                      child: Text(
+                                        _formatPaymentMethodLabel(method),
+                                        overflow: TextOverflow.ellipsis,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                                validator: (value) {
+                                  if (value == null || value.isEmpty) {
+                                    return 'Selecione uma forma de pagamento.';
+                                  }
+                                  return null;
+                                },
+                                onChanged: (value) {
+                                  PaymentMethod? pickedMethod;
+                                  if (value != null) {
+                                    for (final m in paymentMethods) {
+                                      if (m.id == value) {
+                                        pickedMethod = m;
+                                        break;
+                                      }
+                                    }
+                                  }
+                                  setState(() {
+                                    _selectedPaymentMethodId = value;
+                                    _applyCardDueDateIfApplicable(pickedMethod);
+                                  });
+                                },
+                              ),
+                            ),
+                            if (_isGroup) ...[
+                              const SizedBox(width: 8),
+                              Padding(
+                                padding: const EdgeInsets.only(top: 4),
+                                child: OutlinedButton.icon(
+                                  onPressed: _quickAddGroupPaymentMethod,
+                                  style: OutlinedButton.styleFrom(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 12,
+                                      vertical: 14,
+                                    ),
+                                  ),
+                                  icon: const Icon(Icons.add, size: 18),
+                                  label: const Text('Nova'),
+                                ),
+                              ),
+                            ],
+                          ],
+                        ),
+                        if (_autoDueDateCardName != null) ...[
+                          const SizedBox(height: 8),
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 10,
+                              vertical: 7,
+                            ),
+                            decoration: BoxDecoration(
+                              color: theme.colorScheme.primaryContainer
+                                  .withValues(alpha: 0.7),
+                              borderRadius: BorderRadius.circular(10),
+                            ),
                             child: Row(
                               children: [
-                                Icon(option.icon, size: 18),
-                                const SizedBox(width: 10),
+                                Icon(
+                                  Icons.event_available_outlined,
+                                  size: 16,
+                                  color: theme.colorScheme.onPrimaryContainer,
+                                ),
+                                const SizedBox(width: 6),
                                 Expanded(
                                   child: Text(
-                                    option.label,
-                                    overflow: TextOverflow.ellipsis,
+                                    'Vencimento calculado: ${_dateFormat.format(_selectedDate)} ($_autoDueDateCardName)',
+                                    style: theme.textTheme.labelSmall?.copyWith(
+                                      color:
+                                          theme.colorScheme.onPrimaryContainer,
+                                      fontWeight: FontWeight.w700,
+                                    ),
                                   ),
                                 ),
                               ],
                             ),
                           ),
-                        )
-                        .toList(),
-                    onChanged: (value) {
-                      if (value == null) return;
-                      final selected = categoryOptions.firstWhere(
-                        (o) => o.key == value,
-                      );
-                      setState(() {
-                        _category = selected.builtInCategory;
-                        _selectedCustomCategory = selected.customCategory;
-                      });
-                    },
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Padding(
-                  padding: const EdgeInsets.only(top: 4),
-                  child: OutlinedButton.icon(
-                    onPressed: _quickAddCategory,
-                    style: OutlinedButton.styleFrom(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 12,
-                        vertical: 14,
-                      ),
-                    ),
-                    icon: const Icon(Icons.add, size: 18),
-                    label: const Text('Nova'),
-                  ),
-                ),
-              ],
-            ),
-            if (_isGroup) ...[
-              const SizedBox(height: 20),
-              Text(
-                'Pagamento e Divisão do Grupo',
-                style: theme.textTheme.titleMedium?.copyWith(
-                  fontWeight: FontWeight.bold,
-                ),
-              ),
-              const SizedBox(height: 12),
-              DropdownButtonFormField<String>(
-                initialValue: _paidByUserId,
-                decoration: const InputDecoration(
-                  labelText: 'Quem pagou?',
-                  prefixIcon: Icon(Icons.person_outline),
-                ),
-                items: widget.group!.sortedMembers
-                    .map(
-                      (member) => DropdownMenuItem(
-                        value: member.id,
-                        child: Text(member.name),
-                      ),
-                    )
-                    .toList(),
-                onChanged: (value) {
-                  if (value != null) setState(() => _paidByUserId = value);
-                },
-              ),
-            ],
-            const SizedBox(height: 16),
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Expanded(
-                  child: DropdownButtonFormField<String?>(
-                    key: ValueKey(
-                      'pm_${_isGroup ? widget.group!.id : 'p'}_${paymentMethods.length}_$validPaymentMethodId',
-                    ),
-                    isExpanded: true,
-                    initialValue: validPaymentMethodId,
-                    decoration: InputDecoration(
-                      labelText: _isGroup
-                          ? 'Forma de pagamento (Grupo)'
-                          : 'Forma de pagamento',
-                      prefixIcon: const Icon(Icons.credit_card_outlined),
-                    ),
-                    items: [
-                      const DropdownMenuItem<String?>(
-                        value: null,
-                        child: Text('Não informada'),
-                      ),
-                      ...paymentMethods.map(
-                        (method) => DropdownMenuItem<String?>(
-                          value: method.id,
-                          child: Text(
-                            _formatPaymentMethodLabel(method),
-                            overflow: TextOverflow.ellipsis,
+                        ],
+                        if (_isGroup && paymentMethods.isEmpty) ...[
+                          const SizedBox(height: 6),
+                          Text(
+                            'Toque em "+ Nova" para cadastrar o cartão ou forma de pagamento do grupo.',
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              color: theme.colorScheme.onSurfaceVariant,
+                            ),
+                          ),
+                        ],
+                        const SizedBox(height: 12),
+                        InkWell(
+                          onTap: _pickDate,
+                          borderRadius: BorderRadius.circular(14),
+                          child: InputDecorator(
+                            decoration: InputDecoration(
+                              labelText: !_isEditing && _isInstallment
+                                  ? (_paidInstallmentsCount > 0
+                                        ? 'Última parcela paga'
+                                        : 'Data da 1ª parcela')
+                                  : 'Data / Vencimento',
+                              prefixIcon: const Icon(
+                                Icons.calendar_today_outlined,
+                                size: 18,
+                              ),
+                              suffixIcon: const Icon(
+                                Icons.edit_calendar_outlined,
+                                size: 18,
+                              ),
+                            ),
+                            child: Text(
+                              _dateFormat.format(_selectedDate),
+                              style: theme.textTheme.bodyMedium?.copyWith(
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
                           ),
                         ),
-                      ),
-                    ],
-                    onChanged: (value) {
-                      PaymentMethod? pickedMethod;
-                      if (value != null) {
-                        for (final m in paymentMethods) {
-                          if (m.id == value) {
-                            pickedMethod = m;
-                            break;
-                          }
-                        }
-                      }
-                      setState(() {
-                        _selectedPaymentMethodId = value;
-                        _locationValidationError = false;
-                        _applyCardDueDateIfApplicable(pickedMethod);
-                      });
-                    },
+                      ],
+                    ),
                   ),
                 ),
+
+                // ── Card 3: Parcelamento (exibido quando Parcelado está ativo) ──
+                if (!_isEditing && _isInstallment) ...[
+                  const SizedBox(height: 12),
+                  _buildInstallmentsCard(theme),
+                ],
+
+                // ── Card 4: Divisão no Grupo ──
                 if (_isGroup) ...[
-                  const SizedBox(width: 8),
-                  Padding(
-                    padding: const EdgeInsets.only(top: 4),
-                    child: OutlinedButton.icon(
-                      onPressed: _quickAddGroupPaymentMethod,
-                      style: OutlinedButton.styleFrom(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 12,
-                          vertical: 14,
-                        ),
+                  const SizedBox(height: 12),
+                  Card(
+                    child: Padding(
+                      padding: const EdgeInsets.all(14),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          const _FormSectionHeader(
+                            title: 'Divisão no Grupo',
+                            badge: 'Obrigatório *',
+                          ),
+                          const SizedBox(height: 10),
+                          DropdownButtonFormField<String>(
+                            initialValue: _paidByUserId,
+                            decoration: const InputDecoration(
+                              labelText: 'Quem pagou?',
+                              prefixIcon: Icon(Icons.person_outline),
+                            ),
+                            items: widget.group!.sortedMembers
+                                .map(
+                                  (member) => DropdownMenuItem(
+                                    value: member.id,
+                                    child: Text(member.name),
+                                  ),
+                                )
+                                .toList(),
+                            onChanged: (value) {
+                              if (value != null) {
+                                setState(() => _paidByUserId = value);
+                              }
+                            },
+                          ),
+                          const SizedBox(height: 12),
+                          SegmentedButton<SplitType>(
+                            segments: const [
+                              ButtonSegment(
+                                value: SplitType.equal,
+                                icon: Icon(Icons.balance_rounded),
+                                label: Text('Igual para todos'),
+                              ),
+                              ButtonSegment(
+                                value: SplitType.exact,
+                                icon: Icon(Icons.tune_rounded),
+                                label: Text('Valores diferentes'),
+                              ),
+                            ],
+                            selected: {_splitType},
+                            onSelectionChanged: (selection) {
+                              setState(() => _splitType = selection.first);
+                            },
+                          ),
+                          const SizedBox(height: 12),
+                          if (_splitType == SplitType.equal)
+                            _buildEqualSplitCard(theme)
+                          else
+                            _buildExactSplitCard(theme, financialColors),
+                        ],
                       ),
-                      icon: const Icon(Icons.add, size: 18),
-                      label: const Text('Nova'),
                     ),
                   ),
                 ],
+
+                // ── Card 5: Localização * (Obrigatória) ──
+                const SizedBox(height: 12),
+                _buildLocationSection(
+                  theme: theme,
+                  isRequired: isLocationRequired,
+                ),
+
+                // ── Card 6: Comprovante e Observações (Opcionais) ──
+                const SizedBox(height: 12),
+                _buildReceiptCard(theme),
+                const SizedBox(height: 12),
+                Card(
+                  child: Padding(
+                    padding: const EdgeInsets.all(14),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        const _FormSectionHeader(
+                          title: 'Observações',
+                          badge: 'Opcional',
+                        ),
+                        const SizedBox(height: 8),
+                        TextFormField(
+                          controller: _notesController,
+                          maxLines: 2,
+                          textCapitalization: TextCapitalization.sentences,
+                          decoration: const InputDecoration(
+                            hintText: 'Anotações adicionais sobre a compra...',
+                            prefixIcon: Icon(Icons.notes_outlined),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 20),
+                FilledButton.icon(
+                  onPressed: _isProcessingReceipt
+                      ? null
+                      : () => _save(paymentMethods),
+                  style: FilledButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(vertical: 15),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(16),
+                    ),
+                  ),
+                  icon: const Icon(Icons.check_rounded),
+                  label: Text(
+                    _isEditing
+                        ? 'Salvar alterações'
+                        : _isInstallment
+                        ? (_paidInstallmentsCount > 0
+                              ? 'Salvar ${_installmentCount - _paidInstallmentsCount} parcelas '
+                                    '(${_paidInstallmentsCount + 1}/$_installmentCount a $_installmentCount/$_installmentCount)'
+                              : 'Salvar compra em ${_installmentCount}x')
+                        : (_isGroup
+                              ? 'Salvar despesa no grupo'
+                              : 'Salvar despesa'),
+                    style: const TextStyle(fontWeight: FontWeight.w800),
+                  ),
+                ),
               ],
             ),
-            if (!_isGroup && _autoDueDateCardName != null) ...[
-              const SizedBox(height: 6),
-              Row(
-                children: [
-                  Icon(
-                    Icons.event_available_outlined,
-                    size: 15,
-                    color: theme.colorScheme.primary,
-                  ),
-                  const SizedBox(width: 6),
-                  Expanded(
-                    child: Text(
-                      'Data ajustada para o vencimento do cartão $_autoDueDateCardName (${_dateFormat.format(_selectedDate)}).',
-                      style: theme.textTheme.bodySmall?.copyWith(
-                        color: theme.colorScheme.primary,
-                        fontWeight: FontWeight.w500,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ],
-            const SizedBox(height: 16),
-            _buildLocationSection(
-              theme: theme,
-              isRequired: isLocationRequired,
-            ),
-            if (_isGroup && paymentMethods.isEmpty)
-              Padding(
-                padding: const EdgeInsets.only(top: 6, left: 4),
-                child: Text(
-                  'Toque em "+ Nova" para cadastrar o cartão de quem pagou esta compra.',
-                  style: theme.textTheme.bodySmall?.copyWith(
-                    color: theme.colorScheme.onSurfaceVariant,
-                  ),
-                ),
-              ),
-            if (_isGroup) ...[
-              const SizedBox(height: 16),
-              SegmentedButton<SplitType>(
-                segments: const [
-                  ButtonSegment(
-                    value: SplitType.equal,
-                    icon: Icon(Icons.balance_rounded),
-                    label: Text('Igual para todos'),
-                  ),
-                  ButtonSegment(
-                    value: SplitType.exact,
-                    icon: Icon(Icons.tune_rounded),
-                    label: Text('Valores diferentes'),
-                  ),
-                ],
-                selected: {_splitType},
-                onSelectionChanged: (selection) {
-                  setState(() => _splitType = selection.first);
-                },
-              ),
-              const SizedBox(height: 16),
-              if (_splitType == SplitType.equal)
-                _buildEqualSplitCard(theme)
-              else
-                _buildExactSplitCard(theme, financialColors),
-            ],
-            if (!_isEditing) ...[
-              const SizedBox(height: 20),
-              _buildInstallmentsCard(theme),
-            ],
-            const SizedBox(height: 20),
-            _buildReceiptCard(theme),
-            const SizedBox(height: 16),
-            TextFormField(
-              controller: _notesController,
-              maxLines: 2,
-              textCapitalization: TextCapitalization.sentences,
-              decoration: const InputDecoration(
-                labelText: 'Observações (opcional)',
-                prefixIcon: Icon(Icons.notes_outlined),
-              ),
-            ),
-            const SizedBox(height: 24),
-            FilledButton.icon(
-              onPressed: _isProcessingReceipt
-                  ? null
-                  : () => _save(paymentMethods),
-              style: FilledButton.styleFrom(
-                padding: const EdgeInsets.symmetric(vertical: 14),
-              ),
-              icon: const Icon(Icons.check_rounded),
-              label: Text(
-                _isEditing
-                    ? 'Salvar alterações'
-                    : _isInstallment
-                    ? (_paidInstallmentsCount > 0
-                          ? 'Registrar ${_installmentCount - _paidInstallmentsCount} parcelas '
-                                '(${_paidInstallmentsCount + 1}/$_installmentCount a $_installmentCount/$_installmentCount)'
-                          : 'Registrar compra em ${_installmentCount}x')
-                    : 'Registrar despesa',
-              ),
-            ),
-          ],
-        ),
           ),
         ),
       ),
@@ -2368,7 +2605,7 @@ class _ExpenseFormScreenState extends ConsumerState<ExpenseFormScreen> {
                     borderRadius: BorderRadius.circular(8),
                   ),
                   child: Text(
-                    isRequired ? 'Obrigatório para cartão' : 'Opcional',
+                    isRequired ? 'Obrigatório *' : 'Opcional',
                     style: theme.textTheme.labelSmall?.copyWith(
                       fontWeight: FontWeight.w600,
                       color: isRequired
@@ -2547,7 +2784,7 @@ class _ExpenseFormScreenState extends ConsumerState<ExpenseFormScreen> {
               if (showError) ...[
                 const SizedBox(height: 8),
                 Text(
-                  'Informe a localização para salvar esta despesa paga com cartão.',
+                  'Informe a localização (GPS, Casa ou Mapa) para salvar esta despesa.',
                   style: theme.textTheme.bodySmall?.copyWith(
                     color: theme.colorScheme.error,
                     fontWeight: FontWeight.w600,
@@ -2558,6 +2795,86 @@ class _ExpenseFormScreenState extends ConsumerState<ExpenseFormScreen> {
           ],
         ),
       ),
+    );
+  }
+}
+
+class _HeroModeButton extends StatelessWidget {
+  const _HeroModeButton({
+    required this.label,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: selected ? Colors.white : Colors.transparent,
+      borderRadius: BorderRadius.circular(9),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(9),
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 7, horizontal: 8),
+          child: Text(
+            label,
+            textAlign: TextAlign.center,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.w800,
+              color: selected
+                  ? const Color(0xFF1E3A8A)
+                  : Colors.white.withValues(alpha: 0.85),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _FormSectionHeader extends StatelessWidget {
+  const _FormSectionHeader({required this.title, required this.badge});
+
+  final String title;
+  final String badge;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final isRequired = badge.contains('*');
+    return Row(
+      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+      children: [
+        Flexible(
+          child: Text(
+            title.toUpperCase(),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: theme.textTheme.labelSmall?.copyWith(
+              fontWeight: FontWeight.w800,
+              letterSpacing: 0.5,
+              color: theme.colorScheme.onSurfaceVariant,
+            ),
+          ),
+        ),
+        const SizedBox(width: 8),
+        Text(
+          badge,
+          style: theme.textTheme.labelSmall?.copyWith(
+            fontWeight: FontWeight.w700,
+            color: isRequired
+                ? theme.colorScheme.primary
+                : theme.colorScheme.onSurfaceVariant,
+          ),
+        ),
+      ],
     );
   }
 }
