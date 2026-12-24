@@ -44,6 +44,7 @@ class Expense {
     this.customCategoryColorKey,
     required this.totalAmountInCents,
     required this.date,
+    this.purchaseDate,
     required this.paidByUserId,
     required this.splitType,
     required this.splits,
@@ -80,6 +81,10 @@ class Expense {
   final String? customCategoryColorKey;
   final int totalAmountInCents;
   final DateTime date;
+
+  /// Data em que a compra foi realizada (Cartão de Crédito) ou em que o
+  /// pagamento foi efetuado (Pix, Dinheiro, Débito, Conta Bancária).
+  final DateTime? purchaseDate;
   final String paidByUserId;
 
   // Forma de pagamento + titular (permite calcular dívidas por cartão na Parte 2)
@@ -162,6 +167,7 @@ class Expense {
   }) {
     final data = doc.data() ?? {};
     final rawDate = data['date'];
+    final rawPurchaseDate = data['purchaseDate'];
     final rawCreatedAt = data['createdAt'];
     final rawPaidAt = data['paidAt'];
     final rawSplits =
@@ -186,6 +192,9 @@ class Expense {
       customCategoryColorKey: data['customCategoryColorKey'] as String?,
       totalAmountInCents: (data['totalAmountInCents'] as num?)?.toInt() ?? 0,
       date: rawDate is Timestamp ? rawDate.toDate() : DateTime.now(),
+      purchaseDate: rawPurchaseDate is Timestamp
+          ? rawPurchaseDate.toDate()
+          : null,
       paidByUserId: (data['paidByUserId'] as String?) ?? '',
       paymentMethodId: data['paymentMethodId'] as String?,
       paymentMethodName: data['paymentMethodName'] as String?,
@@ -229,6 +238,9 @@ class Expense {
       'customCategoryColorKey': customCategoryColorKey,
       'totalAmountInCents': totalAmountInCents,
       'date': Timestamp.fromDate(date),
+      'purchaseDate': purchaseDate != null
+          ? Timestamp.fromDate(purchaseDate!)
+          : null,
       'paidByUserId': paidByUserId,
       'paymentMethodId': paymentMethodId,
       'paymentMethodName': paymentMethodName,
