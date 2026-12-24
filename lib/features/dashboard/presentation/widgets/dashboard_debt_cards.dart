@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../../../core/theme/app_theme.dart';
 import '../../../../core/utils/currency_utils.dart';
 import '../../../../core/utils/dashboard_calculator.dart';
+import 'card_statement_sheet.dart';
 
 /// Card consolidado com o detalhamento dos SEUS cartões e dos cartões de MEMBROS dos grupos no mês.
 class DashboardCardsDebtSection extends StatelessWidget {
@@ -98,7 +99,17 @@ class DashboardCardsDebtSection extends StatelessWidget {
                 ),
               ),
               const SizedBox(height: 8),
-              ...summary.myCards.map((card) => _MyCardTile(card: card)),
+              ...summary.myCards.map(
+                (card) => _MyCardTile(
+                  card: card,
+                  onTap: () => showCardStatementSheet(
+                    context,
+                    card: card,
+                    year: summary.year,
+                    month: summary.month,
+                  ),
+                ),
+              ),
             ],
             if (summary.memberCards.isNotEmpty) ...[
               const SizedBox(height: 16),
@@ -109,7 +120,17 @@ class DashboardCardsDebtSection extends StatelessWidget {
                 ),
               ),
               const SizedBox(height: 8),
-              ...summary.memberCards.map((card) => _MemberCardTile(card: card)),
+              ...summary.memberCards.map(
+                (card) => _MemberCardTile(
+                  card: card,
+                  onTap: () => showCardStatementSheet(
+                    context,
+                    card: card,
+                    year: summary.year,
+                    month: summary.month,
+                  ),
+                ),
+              ),
             ],
           ],
         ),
@@ -119,9 +140,10 @@ class DashboardCardsDebtSection extends StatelessWidget {
 }
 
 class _MyCardTile extends StatelessWidget {
-  const _MyCardTile({required this.card});
+  const _MyCardTile({required this.card, required this.onTap});
 
   final CardDebtItem card;
+  final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
@@ -135,58 +157,68 @@ class _MyCardTile extends StatelessWidget {
       if (card.dueDay != null) 'Vence dia ${card.dueDay}',
     ];
 
-    return Container(
-      margin: const EdgeInsets.only(bottom: 10),
-      padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: Material(
         color: theme.colorScheme.surfaceContainerHighest.withValues(
           alpha: 0.55,
         ),
         borderRadius: BorderRadius.circular(12),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Row(
-            children: [
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.all(12),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
                   children: [
-                    Text(
-                      card.cardName,
-                      style: theme.textTheme.bodyLarge?.copyWith(
-                        fontWeight: FontWeight.w600,
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            card.cardName,
+                            style: theme.textTheme.bodyLarge?.copyWith(
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                          Text(
+                            details.join(' • '),
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              color: theme.colorScheme.onSurfaceVariant,
+                            ),
+                          ),
+                        ],
                       ),
                     ),
-                    Text(
-                      details.join(' • '),
-                      style: theme.textTheme.bodySmall?.copyWith(
-                        color: theme.colorScheme.onSurfaceVariant,
-                      ),
+                    Column(
+                      crossAxisAlignment: CrossAxisAlignment.end,
+                      children: [
+                        Text(
+                          CurrencyUtils.formatCents(card.totalChargedInCents),
+                          style: theme.textTheme.titleSmall?.copyWith(
+                            fontWeight: FontWeight.bold,
+                            fontFeatures: const [FontFeature.tabularFigures()],
+                          ),
+                        ),
+                        Text(
+                          'Total na fatura',
+                          style: theme.textTheme.labelSmall?.copyWith(
+                            color: theme.colorScheme.onSurfaceVariant,
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(width: 4),
+                    Icon(
+                      Icons.chevron_right_rounded,
+                      size: 20,
+                      color: theme.colorScheme.primary,
                     ),
                   ],
                 ),
-              ),
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.end,
-                children: [
-                  Text(
-                    CurrencyUtils.formatCents(card.totalChargedInCents),
-                    style: theme.textTheme.titleSmall?.copyWith(
-                      fontWeight: FontWeight.bold,
-                    ),
-                  ),
-                  Text(
-                    'Total na fatura',
-                    style: theme.textTheme.labelSmall?.copyWith(
-                      color: theme.colorScheme.onSurfaceVariant,
-                    ),
-                  ),
-                ],
-              ),
-            ],
-          ),
           if (card.othersShareInCents > 0) ...[
             const SizedBox(height: 8),
             Row(
@@ -231,14 +263,18 @@ class _MyCardTile extends StatelessWidget {
           ],
         ],
       ),
+          ),
+        ),
+      ),
     );
   }
 }
 
 class _MemberCardTile extends StatelessWidget {
-  const _MemberCardTile({required this.card});
+  const _MemberCardTile({required this.card, required this.onTap});
 
   final CardDebtItem card;
+  final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
@@ -251,62 +287,77 @@ class _MemberCardTile extends StatelessWidget {
       '${card.itemsCount} item(ns)',
     ];
 
-    return Container(
-      margin: const EdgeInsets.only(bottom: 10),
-      padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: Material(
         color: theme.colorScheme.surfaceContainerHighest.withValues(
           alpha: 0.55,
         ),
         borderRadius: BorderRadius.circular(12),
-      ),
-      child: Row(
-        children: [
-          CircleAvatar(
-            radius: 18,
-            backgroundColor: theme.colorScheme.secondaryContainer,
-            foregroundColor: theme.colorScheme.onSecondaryContainer,
-            child: const Icon(Icons.credit_card_outlined, size: 18),
-          ),
-          const SizedBox(width: 10),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.all(12),
+            child: Row(
               children: [
-                Text(
-                  card.cardName,
-                  style: theme.textTheme.bodyMedium?.copyWith(
-                    fontWeight: FontWeight.w600,
+                CircleAvatar(
+                  radius: 18,
+                  backgroundColor: theme.colorScheme.secondaryContainer,
+                  foregroundColor: theme.colorScheme.onSecondaryContainer,
+                  child: const Icon(Icons.credit_card_outlined, size: 18),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        card.cardName,
+                        style: theme.textTheme.bodyMedium?.copyWith(
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      Text(
+                        details.join(' • '),
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: theme.colorScheme.onSurfaceVariant,
+                        ),
+                      ),
+                    ],
                   ),
                 ),
-                Text(
-                  details.join(' • '),
-                  style: theme.textTheme.bodySmall?.copyWith(
-                    color: theme.colorScheme.onSurfaceVariant,
-                  ),
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  children: [
+                    Text(
+                      CurrencyUtils.formatCents(card.myShareInCents),
+                      style: theme.textTheme.titleSmall?.copyWith(
+                        fontWeight: FontWeight.bold,
+                        color:
+                            financialColors?.negative ??
+                            theme.colorScheme.error,
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
+                    ),
+                    Text(
+                      'Você deve',
+                      style: theme.textTheme.labelSmall?.copyWith(
+                        color: theme.colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(width: 4),
+                Icon(
+                  Icons.chevron_right_rounded,
+                  size: 20,
+                  color: theme.colorScheme.primary,
                 ),
               ],
             ),
           ),
-          Column(
-            crossAxisAlignment: CrossAxisAlignment.end,
-            children: [
-              Text(
-                CurrencyUtils.formatCents(card.myShareInCents),
-                style: theme.textTheme.titleSmall?.copyWith(
-                  fontWeight: FontWeight.bold,
-                  color: financialColors?.negative ?? theme.colorScheme.error,
-                ),
-              ),
-              Text(
-                'Você deve',
-                style: theme.textTheme.labelSmall?.copyWith(
-                  color: theme.colorScheme.onSurfaceVariant,
-                ),
-              ),
-            ],
-          ),
-        ],
+        ),
       ),
     );
   }

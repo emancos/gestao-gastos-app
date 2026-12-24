@@ -20,6 +20,46 @@ class GroupDashboardInput {
   final List<Settlement> settlements;
 }
 
+enum CardDebtEntrySource { personal, fixed, group }
+
+/// Lançamento individual que compõe a fatura de um cartão no mês selecionado.
+class CardDebtExpenseEntry {
+  const CardDebtExpenseEntry({
+    required this.source,
+    required this.title,
+    required this.category,
+    required this.date,
+    required this.chargedInCents,
+    required this.myShareInCents,
+    this.customCategoryId,
+    this.customCategoryName,
+    this.customCategoryIconKey,
+    this.customCategoryColorKey,
+    this.expense,
+    this.group,
+    this.fixedExpense,
+  });
+
+  final CardDebtEntrySource source;
+  final String title;
+  final ExpenseCategory category;
+  final String? customCategoryId;
+  final String? customCategoryName;
+  final String? customCategoryIconKey;
+  final String? customCategoryColorKey;
+  final DateTime date;
+  final int chargedInCents;
+  final int myShareInCents;
+  final Expense? expense;
+  final Group? group;
+  final FixedExpense? fixedExpense;
+
+  String get categoryLabel =>
+      (customCategoryName != null && customCategoryName!.trim().isNotEmpty)
+      ? customCategoryName!.trim()
+      : category.label;
+}
+
 class CardDebtItem {
   const CardDebtItem({
     required this.cardKey,
@@ -32,6 +72,7 @@ class CardDebtItem {
     required this.myShareInCents,
     required this.othersShareInCents,
     required this.itemsCount,
+    this.entries = const [],
     this.groupName,
     this.limitInCents,
     this.dueDay,
@@ -54,6 +95,7 @@ class CardDebtItem {
   final int othersShareInCents;
 
   final int itemsCount;
+  final List<CardDebtExpenseEntry> entries;
   final String? groupName;
   final int? limitInCents;
   final int? dueDay;
@@ -485,6 +527,21 @@ class DashboardCalculator {
         acc.totalChargedInCents += expense.totalAmountInCents;
         acc.myShareInCents += expense.totalAmountInCents;
         acc.itemsCount++;
+        acc.entries.add(
+          CardDebtExpenseEntry(
+            source: CardDebtEntrySource.personal,
+            title: expense.title,
+            category: expense.category,
+            customCategoryId: expense.customCategoryId,
+            customCategoryName: expense.customCategoryName,
+            customCategoryIconKey: expense.customCategoryIconKey,
+            customCategoryColorKey: expense.customCategoryColorKey,
+            date: expense.date,
+            chargedInCents: expense.totalAmountInCents,
+            myShareInCents: expense.totalAmountInCents,
+            expense: expense,
+          ),
+        );
       }
     }
 
@@ -532,9 +589,30 @@ class DashboardCalculator {
             dueDay: personalMethod?.dueDay,
           ),
         );
+        final lastDay = DateTime(year, month + 1, 0).day;
+        final fixedDueDate = DateTime(
+          year,
+          month,
+          fixed.dueDay.clamp(1, lastDay),
+        );
         acc.totalChargedInCents += fixed.amountInCents;
         acc.myShareInCents += fixed.amountInCents;
         acc.itemsCount++;
+        acc.entries.add(
+          CardDebtExpenseEntry(
+            source: CardDebtEntrySource.fixed,
+            title: fixed.title,
+            category: fixed.category,
+            customCategoryId: fixed.customCategoryId,
+            customCategoryName: fixed.customCategoryName,
+            customCategoryIconKey: fixed.customCategoryIconKey,
+            customCategoryColorKey: fixed.customCategoryColorKey,
+            date: fixedDueDate,
+            chargedInCents: fixed.amountInCents,
+            myShareInCents: fixed.amountInCents,
+            fixedExpense: fixed,
+          ),
+        );
       }
     }
 
@@ -634,6 +712,22 @@ class DashboardCalculator {
             acc.myShareInCents += myShare;
             acc.othersShareInCents += othersShare > 0 ? othersShare : 0;
             acc.itemsCount++;
+            acc.entries.add(
+              CardDebtExpenseEntry(
+                source: CardDebtEntrySource.group,
+                title: expense.title,
+                category: expense.category,
+                customCategoryId: expense.customCategoryId,
+                customCategoryName: expense.customCategoryName,
+                customCategoryIconKey: expense.customCategoryIconKey,
+                customCategoryColorKey: expense.customCategoryColorKey,
+                date: expense.date,
+                chargedInCents: expense.totalAmountInCents,
+                myShareInCents: myShare,
+                expense: expense,
+                group: group,
+              ),
+            );
           } else if (myShare > 0) {
             // Cartão de outro membro do grupo onde você tem parte a pagar
             final ownerName =
@@ -658,6 +752,22 @@ class DashboardCalculator {
             acc.totalChargedInCents += expense.totalAmountInCents;
             acc.myShareInCents += myShare;
             acc.itemsCount++;
+            acc.entries.add(
+              CardDebtExpenseEntry(
+                source: CardDebtEntrySource.group,
+                title: expense.title,
+                category: expense.category,
+                customCategoryId: expense.customCategoryId,
+                customCategoryName: expense.customCategoryName,
+                customCategoryIconKey: expense.customCategoryIconKey,
+                customCategoryColorKey: expense.customCategoryColorKey,
+                date: expense.date,
+                chargedInCents: expense.totalAmountInCents,
+                myShareInCents: myShare,
+                expense: expense,
+                group: group,
+              ),
+            );
           }
         }
       }
@@ -1034,8 +1144,10 @@ class _CardAccumulator {
   int myShareInCents = 0;
   int othersShareInCents = 0;
   int itemsCount = 0;
+  final List<CardDebtExpenseEntry> entries = [];
 
   CardDebtItem build() {
+    entries.sort((a, b) => a.date.compareTo(b.date));
     return CardDebtItem(
       cardKey: cardKey,
       cardName: cardName,
@@ -1047,6 +1159,7 @@ class _CardAccumulator {
       myShareInCents: myShareInCents,
       othersShareInCents: othersShareInCents,
       itemsCount: itemsCount,
+      entries: List.unmodifiable(entries),
       groupName: groupName,
       limitInCents: limitInCents,
       dueDay: dueDay,
