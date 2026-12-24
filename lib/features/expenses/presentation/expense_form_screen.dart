@@ -15,6 +15,7 @@ import '../../../core/storage/receipt_providers.dart';
 import '../../../core/storage/receipt_sync_service.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/currency_utils.dart';
+import '../../../core/utils/duplicate_expense_detector.dart';
 import '../../../core/utils/installment_calculator.dart';
 import '../../../core/utils/split_calculator.dart';
 import '../../auth/presentation/auth_providers.dart';
@@ -30,6 +31,7 @@ import '../domain/expense.dart';
 import '../domain/expense_location.dart';
 import 'amount_calculator_sheet.dart';
 import 'expense_category_ui.dart';
+import 'expense_detail_screen.dart';
 import 'expense_providers.dart';
 import 'location_picker_sheet.dart';
 
@@ -189,6 +191,7 @@ class _ExpenseFormScreenState extends ConsumerState<ExpenseFormScreen> {
   PickedReceipt? _newPickedReceipt;
   bool _removeExistingReceipt = false;
   bool _isProcessingReceipt = false;
+  bool _isSaving = false;
 
   // Estado da localização no formulário
   ExpenseLocation? _location;
@@ -707,7 +710,138 @@ class _ExpenseFormScreenState extends ConsumerState<ExpenseFormScreen> {
     }
   }
 
+  Future<String?> _showDuplicateWarningDialog(DuplicateExpenseMatch match) {
+    final existing = match.existingExpense;
+    final existingDate = existing.purchaseDate ?? existing.date;
+    final displayAmount =
+        existing.isInstallment && existing.purchaseTotalInCents != null
+        ? '${CurrencyUtils.formatCents(existing.purchaseTotalInCents!)} (${existing.installmentTotal}x)'
+        : CurrencyUtils.formatCents(existing.totalAmountInCents);
+
+    return showDialog<String>(
+      context: context,
+      builder: (dialogContext) {
+        final theme = Theme.of(dialogContext);
+        return AlertDialog(
+          icon: Icon(
+            Icons.warning_amber_rounded,
+            color: theme.colorScheme.error,
+            size: 30,
+          ),
+          title: const Text('Possível despesa duplicada'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(
+                  'Encontramos uma despesa muito parecida já cadastrada${_isGroup ? ' neste grupo' : ''}:',
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: theme.colorScheme.onSurfaceVariant,
+                  ),
+                ),
+                const SizedBox(height: 10),
+                Container(
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: theme.colorScheme.surfaceContainerHigh,
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(color: theme.colorScheme.outlineVariant),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        existing.title,
+                        style: theme.textTheme.titleSmall?.copyWith(
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        displayAmount,
+                        style: theme.textTheme.bodyMedium?.copyWith(
+                          fontWeight: FontWeight.w800,
+                          color: theme.colorScheme.primary,
+                          fontFeatures: const [FontFeature.tabularFigures()],
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        [
+                          _dateFormat.format(existingDate),
+                          if (existing.paymentMethodName != null)
+                            existing.paymentMethodName!,
+                          if (_isGroup)
+                            'Pago por ${widget.group!.memberName(existing.paidByUserId)}',
+                        ].join(' • '),
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: theme.colorScheme.onSurfaceVariant,
+                        ),
+                      ),
+                      if (existing.hasLocation) ...[
+                        const SizedBox(height: 3),
+                        Text(
+                          existing.location!.displayTitle,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: theme.colorScheme.onSurfaceVariant,
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 10),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: [
+                    for (final reason in match.reasons)
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 3,
+                        ),
+                        decoration: BoxDecoration(
+                          color: theme.colorScheme.secondaryContainer,
+                          borderRadius: BorderRadius.circular(999),
+                        ),
+                        child: Text(
+                          reason,
+                          style: theme.textTheme.labelSmall?.copyWith(
+                            fontWeight: FontWeight.w700,
+                            color: theme.colorScheme.onSecondaryContainer,
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext, 'cancel'),
+              child: const Text('Cancelar'),
+            ),
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext, 'view'),
+              child: const Text('Ver despesa existente'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(dialogContext, 'save'),
+              child: const Text('Salvar mesmo assim'),
+            ),
+          ],
+        );
+      },
+    );
+  }
+
   Future<void> _save(List<PaymentMethod> availableMethods) async {
+    if (_isSaving) return;
     final formValid = _formKey.currentState!.validate();
 
     PaymentMethod? selectedMethod;
@@ -776,10 +910,78 @@ class _ExpenseFormScreenState extends ConsumerState<ExpenseFormScreen> {
       return;
     }
 
+    // Verificação anti-duplicata (Estratégias 3 + 4, sensibilidade 80 pts)
+    if (!_isEditing) {
+      final existingList = _isGroup
+          ? (ref.read(groupExpensesProvider(widget.group!.id)).value ??
+                const <Expense>[])
+          : (ref.read(personalExpensesProvider).value ?? const <Expense>[]);
+
+      final parsedCount = _isInstallment
+          ? (int.tryParse(_installmentsController.text.trim()) ??
+                _installmentCount)
+          : null;
+
+      final matches = DuplicateExpenseDetector.findPotentialDuplicates(
+        candidate: DuplicateExpenseCandidate(
+          totalAmountInCents: totalCents,
+          purchaseDate: _purchaseDate!,
+          categoryKey: _selectedCategoryKey,
+          paymentMethodId: selectedMethod.id,
+          location: _location,
+          isInstallment: _isInstallment,
+          installmentTotal: parsedCount,
+          isGroup: _isGroup,
+          paidByUserId: _isGroup ? _paidByUserId : currentUser.uid,
+        ),
+        existingExpenses: existingList,
+        threshold: DuplicateExpenseDetector.defaultThreshold,
+      );
+
+      if (matches.isNotEmpty) {
+        final action = await _showDuplicateWarningDialog(matches.first);
+        if (!mounted) return;
+        if (action == 'view') {
+          unawaited(
+            context.push(
+              '/expense-detail',
+              extra: ExpenseDetailArgs(
+                expense: matches.first.existingExpense,
+                group: widget.group,
+              ),
+            ),
+          );
+          return;
+        }
+        if (action != 'save') return;
+      }
+    }
+
+    setState(() => _isSaving = true);
+    try {
+      await _persistExpense(
+        availableMethods: availableMethods,
+        selectedMethod: selectedMethod,
+        currentUserId: currentUser.uid,
+        currentUserName: appUser?.name ?? currentUser.displayName ?? 'Você',
+        totalCents: totalCents,
+      );
+    } finally {
+      if (mounted) setState(() => _isSaving = false);
+    }
+  }
+
+  Future<void> _persistExpense({
+    required List<PaymentMethod> availableMethods,
+    required PaymentMethod selectedMethod,
+    required String currentUserId,
+    required String currentUserName,
+    required int totalCents,
+  }) async {
     Map<String, int> computedSplits;
     try {
       if (!_isGroup) {
-        computedSplits = {currentUser.uid: totalCents};
+        computedSplits = {currentUserId: totalCents};
       } else if (_splitType == SplitType.equal) {
         computedSplits = SplitCalculator.calculateEqualSplit(
           totalAmountInCents: totalCents,
@@ -817,14 +1019,14 @@ class _ExpenseFormScreenState extends ConsumerState<ExpenseFormScreen> {
           ? widget.group!.memberName(selectedMethod.ownerMemberId!)
           : 'Grupo';
     } else {
-      methodOwnerId = currentUser.uid;
-      methodOwnerName = appUser?.name ?? currentUser.displayName ?? 'Você';
+      methodOwnerId = currentUserId;
+      methodOwnerName = currentUserName;
     }
 
     final expenseRepo = ref.read(expenseRepositoryProvider);
     final syncService = ref.read(receiptSyncServiceProvider);
     final processor = ref.read(receiptProcessorProvider);
-    final ownerId = widget.existing?.ownerId ?? currentUser.uid;
+    final ownerId = widget.existing?.ownerId ?? currentUserId;
 
     // ── Fluxo 1: Nova compra PARCELADA (gera N parcelas vinculadas) ──
     if (!_isEditing && _isInstallment) {
@@ -897,7 +1099,7 @@ class _ExpenseFormScreenState extends ConsumerState<ExpenseFormScreen> {
             totalAmountInCents: item.amountInCents,
             date: item.dueDate,
             purchaseDate: _purchaseDate,
-            paidByUserId: _isGroup ? _paidByUserId : currentUser.uid,
+            paidByUserId: _isGroup ? _paidByUserId : currentUserId,
             paymentMethodId: selectedMethod.id,
             paymentMethodName: selectedMethod.name,
             paymentMethodType: selectedMethod.type.name,
@@ -1012,7 +1214,7 @@ class _ExpenseFormScreenState extends ConsumerState<ExpenseFormScreen> {
       totalAmountInCents: totalCents,
       date: _selectedDate,
       purchaseDate: _purchaseDate,
-      paidByUserId: _isGroup ? _paidByUserId : currentUser.uid,
+      paidByUserId: _isGroup ? _paidByUserId : currentUserId,
       paymentMethodId: selectedMethod.id,
       paymentMethodName: selectedMethod.name,
       paymentMethodType: selectedMethod.type.name,
@@ -1968,7 +2170,7 @@ class _ExpenseFormScreenState extends ConsumerState<ExpenseFormScreen> {
                 ),
                 const SizedBox(height: 20),
                 FilledButton.icon(
-                  onPressed: _isProcessingReceipt
+                  onPressed: (_isProcessingReceipt || _isSaving)
                       ? null
                       : () => _save(paymentMethods),
                   style: FilledButton.styleFrom(
