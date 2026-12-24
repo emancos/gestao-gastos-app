@@ -373,11 +373,42 @@ class ExpenseDetailScreen extends ConsumerWidget {
                   ),
                   child: Column(
                     children: [
-                      _DetailInfoRow(
-                        icon: Icons.calendar_today_outlined,
-                        label: 'Data / Vencimento',
-                        value: dateFormat.format(expense.date),
-                      ),
+                      if (expense.paymentMethodType == 'creditCard') ...[
+                        if (expense.purchaseDate != null) ...[
+                          _DetailInfoRow(
+                            icon: Icons.shopping_bag_outlined,
+                            label: 'Data da compra',
+                            value: dateFormat.format(expense.purchaseDate!),
+                          ),
+                          const Divider(height: 1),
+                        ],
+                        _DetailInfoRow(
+                          icon: Icons.calendar_today_outlined,
+                          label: 'Data de vencimento',
+                          value: dateFormat.format(expense.date),
+                        ),
+                      ] else ...[
+                        _DetailInfoRow(
+                          icon: Icons.payments_outlined,
+                          label: 'Data do pagamento',
+                          value: dateFormat.format(
+                            expense.purchaseDate ?? expense.date,
+                          ),
+                        ),
+                        if (expense.purchaseDate != null &&
+                            (expense.purchaseDate!.year != expense.date.year ||
+                                expense.purchaseDate!.month !=
+                                    expense.date.month ||
+                                expense.purchaseDate!.day !=
+                                    expense.date.day)) ...[
+                          const Divider(height: 1),
+                          _DetailInfoRow(
+                            icon: Icons.calendar_today_outlined,
+                            label: 'Data / Vencimento',
+                            value: dateFormat.format(expense.date),
+                          ),
+                        ],
+                      ],
                       const Divider(height: 1),
                       _DetailInfoRow(
                         icon: Icons.credit_card_outlined,
