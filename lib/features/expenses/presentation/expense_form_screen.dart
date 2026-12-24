@@ -59,6 +59,7 @@ List<Expense> buildEditedInstallmentSiblings({
         customCategoryColorKey: editedCurrent.customCategoryColorKey,
         totalAmountInCents: editedCurrent.totalAmountInCents,
         date: editedCurrent.date,
+        purchaseDate: editedCurrent.purchaseDate ?? sibling.purchaseDate,
         paidByUserId: editedCurrent.paidByUserId,
         paymentMethodId: editedCurrent.paymentMethodId,
         paymentMethodName: editedCurrent.paymentMethodName,
@@ -102,6 +103,7 @@ List<Expense> buildEditedInstallmentSiblings({
       customCategoryColorKey: editedCurrent.customCategoryColorKey,
       totalAmountInCents: editedCurrent.totalAmountInCents,
       date: shiftedDate,
+      purchaseDate: editedCurrent.purchaseDate ?? sibling.purchaseDate,
       paidByUserId: editedCurrent.paidByUserId,
       paymentMethodId: editedCurrent.paymentMethodId,
       paymentMethodName: editedCurrent.paymentMethodName,
@@ -161,6 +163,8 @@ class _ExpenseFormScreenState extends ConsumerState<ExpenseFormScreen> {
   late ExpenseCategory _category;
   CustomExpenseCategory? _selectedCustomCategory;
   late DateTime _selectedDate;
+  DateTime? _purchaseDate;
+  bool _purchaseDateValidationError = false;
   String? _selectedPaymentMethodId;
   bool _userManuallyPickedDate = false;
   bool _appliedInitialCardDueDate = false;
@@ -254,6 +258,9 @@ class _ExpenseFormScreenState extends ConsumerState<ExpenseFormScreen> {
       _category = defaults.defaultCategory ?? ExpenseCategory.food;
     }
     _selectedDate = existing?.date ?? DateTime.now();
+    _purchaseDate = existing != null
+        ? (existing.purchaseDate ?? existing.date)
+        : null;
     _location = existing?.location;
     // A forma de pagamento padrão é pessoal; formas de grupo têm outros ids.
     _selectedPaymentMethodId =
@@ -448,12 +455,58 @@ class _ExpenseFormScreenState extends ConsumerState<ExpenseFormScreen> {
     }
   }
 
+  Future<void> _pickPurchaseDate(PaymentMethod? selectedMethod) async {
+    final now = DateTime.now();
+    final picked = await showDatePicker(
+      context: context,
+      locale: const Locale('pt', 'BR'),
+      initialDate: _purchaseDate ?? now,
+      firstDate: DateTime(2020),
+      lastDate: DateTime(2100),
+    );
+    if (picked == null) return;
+    _setPurchaseDate(picked, selectedMethod);
+  }
+
+  void _setPurchaseDate(DateTime pickedDate, PaymentMethod? selectedMethod) {
+    final now = DateTime.now();
+    final isToday =
+        pickedDate.year == now.year &&
+        pickedDate.month == now.month &&
+        pickedDate.day == now.day;
+    final normalized = isToday
+        ? DateTime(
+            pickedDate.year,
+            pickedDate.month,
+            pickedDate.day,
+            now.hour,
+            now.minute,
+          )
+        : DateTime(pickedDate.year, pickedDate.month, pickedDate.day, 12);
+
+    setState(() {
+      _purchaseDate = normalized;
+      _purchaseDateValidationError = false;
+      if (selectedMethod?.type == PaymentMethodType.creditCard) {
+        _applyCardDueDateIfApplicable(selectedMethod);
+      } else if (!_userManuallyPickedDate) {
+        _selectedDate = DateTime(
+          pickedDate.year,
+          pickedDate.month,
+          pickedDate.day,
+        );
+        _autoDueDateCardName = null;
+      }
+    });
+  }
+
   void _applyCardDueDateIfApplicable(PaymentMethod? method) {
     if (_isEditing || _userManuallyPickedDate) return;
-    final dueDate = method?.nextDueDateForPurchase(DateTime.now());
+    final referenceDate = _purchaseDate ?? DateTime.now();
+    final dueDate = method?.nextDueDateForPurchase(referenceDate);
     if (dueDate == null) {
       if (_autoDueDateCardName != null) {
-        _selectedDate = DateTime.now();
+        _selectedDate = _purchaseDate ?? DateTime.now();
         _autoDueDateCardName = null;
       }
       return;
@@ -665,14 +718,25 @@ class _ExpenseFormScreenState extends ConsumerState<ExpenseFormScreen> {
       }
     }
 
+    final missingPurchaseDate = _purchaseDate == null;
     final missingLocation = _isLocationRequiredFor(selectedMethod) && _location == null;
-    if (missingLocation != _locationValidationError) {
-      setState(() => _locationValidationError = missingLocation);
+    if (missingLocation != _locationValidationError ||
+        missingPurchaseDate != _purchaseDateValidationError) {
+      setState(() {
+        _locationValidationError = missingLocation;
+        _purchaseDateValidationError = missingPurchaseDate;
+      });
     }
 
     if (!formValid) {
       if (selectedMethod == null) {
         _showError('Selecione uma forma de pagamento obrigatória.');
+      } else if (missingPurchaseDate) {
+        _showError(
+          selectedMethod.type == PaymentMethodType.creditCard
+              ? 'Informe a data da compra.'
+              : 'Informe a data do pagamento.',
+        );
       } else if (missingLocation) {
         _showError('Preencha os campos obrigatórios destacados em vermelho.');
       }
@@ -691,6 +755,16 @@ class _ExpenseFormScreenState extends ConsumerState<ExpenseFormScreen> {
 
     if (selectedMethod == null) {
       _showError('Selecione uma forma de pagamento.');
+      return;
+    }
+
+    if (missingPurchaseDate) {
+      setState(() => _purchaseDateValidationError = true);
+      _showError(
+        selectedMethod.type == PaymentMethodType.creditCard
+            ? 'Informe a data da compra.'
+            : 'Informe a data do pagamento.',
+      );
       return;
     }
 
@@ -822,6 +896,7 @@ class _ExpenseFormScreenState extends ConsumerState<ExpenseFormScreen> {
             customCategoryColorKey: _selectedCustomCategory?.colorKey,
             totalAmountInCents: item.amountInCents,
             date: item.dueDate,
+            purchaseDate: _purchaseDate,
             paidByUserId: _isGroup ? _paidByUserId : currentUser.uid,
             paymentMethodId: selectedMethod.id,
             paymentMethodName: selectedMethod.name,
@@ -936,6 +1011,7 @@ class _ExpenseFormScreenState extends ConsumerState<ExpenseFormScreen> {
       customCategoryColorKey: _selectedCustomCategory?.colorKey,
       totalAmountInCents: totalCents,
       date: _selectedDate,
+      purchaseDate: _purchaseDate,
       paidByUserId: _isGroup ? _paidByUserId : currentUser.uid,
       paymentMethodId: selectedMethod.id,
       paymentMethodName: selectedMethod.name,
@@ -1659,32 +1735,126 @@ class _ExpenseFormScreenState extends ConsumerState<ExpenseFormScreen> {
                           ),
                         ],
                         const SizedBox(height: 12),
-                        InkWell(
-                          onTap: _pickDate,
-                          borderRadius: BorderRadius.circular(14),
-                          child: InputDecorator(
-                            decoration: InputDecoration(
-                              labelText: !_isEditing && _isInstallment
-                                  ? (_paidInstallmentsCount > 0
-                                        ? 'Última parcela paga'
-                                        : 'Data da 1ª parcela')
-                                  : 'Data / Vencimento',
-                              prefixIcon: const Icon(
-                                Icons.calendar_today_outlined,
-                                size: 18,
-                              ),
-                              suffixIcon: const Icon(
-                                Icons.edit_calendar_outlined,
-                                size: 18,
-                              ),
-                            ),
-                            child: Text(
-                              _dateFormat.format(_selectedDate),
-                              style: theme.textTheme.bodyMedium?.copyWith(
-                                fontWeight: FontWeight.w600,
-                              ),
-                            ),
-                          ),
+                        Builder(
+                          builder: (context) {
+                            final isCreditCard =
+                                selectedPaymentMethod?.type ==
+                                PaymentMethodType.creditCard;
+                            final purchaseLabel = isCreditCard
+                                ? 'Data da compra *'
+                                : 'Data do pagamento *';
+                            final showPurchaseErr =
+                                _purchaseDateValidationError &&
+                                _purchaseDate == null;
+
+                            return Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                Row(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Expanded(
+                                      child: InkWell(
+                                        onTap: () => _pickPurchaseDate(
+                                          selectedPaymentMethod,
+                                        ),
+                                        borderRadius: BorderRadius.circular(14),
+                                        child: InputDecorator(
+                                          decoration: InputDecoration(
+                                            labelText: purchaseLabel,
+                                            errorText: showPurchaseErr
+                                                ? (isCreditCard
+                                                      ? 'Informe a data da compra.'
+                                                      : 'Informe a data do pagamento.')
+                                                : null,
+                                            prefixIcon: Icon(
+                                              isCreditCard
+                                                  ? Icons.shopping_bag_outlined
+                                                  : Icons.payments_outlined,
+                                              size: 18,
+                                            ),
+                                            suffixIcon: const Icon(
+                                              Icons.edit_calendar_outlined,
+                                              size: 18,
+                                            ),
+                                          ),
+                                          child: Text(
+                                            _purchaseDate != null
+                                                ? _dateFormat.format(
+                                                    _purchaseDate!,
+                                                  )
+                                                : 'Selecionar data',
+                                            style: theme.textTheme.bodyMedium
+                                                ?.copyWith(
+                                                  fontWeight:
+                                                      _purchaseDate != null
+                                                      ? FontWeight.w600
+                                                      : FontWeight.normal,
+                                                  color: _purchaseDate != null
+                                                      ? theme
+                                                            .colorScheme
+                                                            .onSurface
+                                                      : theme
+                                                            .colorScheme
+                                                            .onSurfaceVariant,
+                                                ),
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                    const SizedBox(width: 8),
+                                    Padding(
+                                      padding: const EdgeInsets.only(top: 4),
+                                      child: OutlinedButton(
+                                        onPressed: () => _setPurchaseDate(
+                                          DateTime.now(),
+                                          selectedPaymentMethod,
+                                        ),
+                                        style: OutlinedButton.styleFrom(
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 12,
+                                            vertical: 14,
+                                          ),
+                                        ),
+                                        child: const Text('Hoje'),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                                if (isCreditCard || _isInstallment) ...[
+                                  const SizedBox(height: 12),
+                                  InkWell(
+                                    onTap: _pickDate,
+                                    borderRadius: BorderRadius.circular(14),
+                                    child: InputDecorator(
+                                      decoration: InputDecoration(
+                                        labelText: !_isEditing && _isInstallment
+                                            ? (_paidInstallmentsCount > 0
+                                                  ? 'Última parcela paga'
+                                                  : 'Data da 1ª parcela')
+                                            : 'Data de vencimento',
+                                        prefixIcon: const Icon(
+                                          Icons.calendar_today_outlined,
+                                          size: 18,
+                                        ),
+                                        suffixIcon: const Icon(
+                                          Icons.edit_calendar_outlined,
+                                          size: 18,
+                                        ),
+                                      ),
+                                      child: Text(
+                                        _dateFormat.format(_selectedDate),
+                                        style: theme.textTheme.bodyMedium
+                                            ?.copyWith(
+                                              fontWeight: FontWeight.w600,
+                                            ),
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ],
+                            );
+                          },
                         ),
                       ],
                     ),
