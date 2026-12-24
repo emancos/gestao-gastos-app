@@ -102,6 +102,80 @@ class GroupDetailScreen extends ConsumerWidget {
     }
   }
 
+  Future<void> _confirmDeleteGroup(
+    BuildContext context,
+    WidgetRef ref,
+    Group group,
+    List<DebtTransfer> openTransfers,
+  ) async {
+    if (openTransfers.isNotEmpty) {
+      await showDialog<void>(
+        context: context,
+        builder: (dialogContext) => AlertDialog(
+          icon: Icon(
+            Icons.block_rounded,
+            color: Theme.of(dialogContext).colorScheme.error,
+            size: 28,
+          ),
+          title: const Text('Não é possível excluir o grupo'),
+          content: Text(
+            'Ainda ${openTransfers.length == 1 ? 'existe 1 conta em aberto' : 'existem ${openTransfers.length} contas em aberto'} '
+            'no grupo "${group.name}". Quite todos os saldos pendentes antes de excluí-lo.',
+          ),
+          actions: [
+            FilledButton(
+              onPressed: () => Navigator.pop(dialogContext),
+              child: const Text('Entendi'),
+            ),
+          ],
+        ),
+      );
+      return;
+    }
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) {
+        final theme = Theme.of(dialogContext);
+        return AlertDialog(
+          icon: Icon(
+            Icons.delete_forever_outlined,
+            color: theme.colorScheme.error,
+            size: 28,
+          ),
+          title: Text('Excluir grupo "${group.name}"?'),
+          content: const Text(
+            'Todas as contas deste grupo estão quitadas. Esta ação é permanente e removerá o grupo para todos os membros.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext, false),
+              child: const Text('Cancelar'),
+            ),
+            FilledButton(
+              style: FilledButton.styleFrom(
+                backgroundColor: theme.colorScheme.error,
+                foregroundColor: theme.colorScheme.onError,
+              ),
+              onPressed: () => Navigator.pop(dialogContext, true),
+              child: const Text('Excluir grupo'),
+            ),
+          ],
+        );
+      },
+    );
+
+    if (confirmed == true) {
+      ref.read(groupRepositoryProvider).deleteGroup(group.id);
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Grupo "${group.name}" excluído.')),
+        );
+        context.pop();
+      }
+    }
+  }
+
   Future<void> _confirmDeleteSettlement(
     BuildContext context,
     WidgetRef ref,
@@ -196,6 +270,9 @@ class GroupDetailScreen extends ConsumerWidget {
         final simplifiedTransfers = BalanceCalculator.simplifyDebts(
           netBalances,
         );
+        final currentUserId = ref.watch(authStateProvider).value?.uid;
+        final isCreator =
+            currentUserId != null && group.createdBy == currentUserId;
 
         return Scaffold(
           appBar: AppBar(
@@ -212,6 +289,22 @@ class GroupDetailScreen extends ConsumerWidget {
                 icon: const Icon(Icons.person_add_outlined),
                 onPressed: () => _addMemberDialog(context, ref, group),
               ),
+              if (isCreator)
+                IconButton(
+                  tooltip: 'Excluir grupo',
+                  icon: Icon(
+                    Icons.delete_outline_rounded,
+                    color: simplifiedTransfers.isEmpty
+                        ? theme.colorScheme.error
+                        : theme.colorScheme.onSurfaceVariant,
+                  ),
+                  onPressed: () => _confirmDeleteGroup(
+                    context,
+                    ref,
+                    group,
+                    simplifiedTransfers,
+                  ),
+                ),
             ],
           ),
           floatingActionButton: FloatingActionButton.extended(
