@@ -191,4 +191,28 @@ class ExpenseRepository {
 
     unawaited(batch.commit());
   }
+
+  /// Grava ou atualiza o pedido de exclusão colaborativa nas despesas de grupo.
+  void setGroupDeletionRequestBatch({
+    required String groupId,
+    required List<String> expenseIds,
+    required ExpenseDeletionRequest? request,
+  }) {
+    if (expenseIds.isEmpty) return;
+
+    final collection = _groupCollection(groupId);
+    final batch = _firestore.batch();
+    for (final id in expenseIds) {
+      batch.set(
+        collection.doc(id),
+        {
+          'deletionRequest': request?.toMap(),
+          'updatedAt': FieldValue.serverTimestamp(),
+        },
+        SetOptions(merge: true),
+      );
+    }
+
+    unawaited(batch.commit());
+  }
 }

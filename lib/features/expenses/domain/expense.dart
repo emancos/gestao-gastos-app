@@ -32,6 +32,68 @@ enum ExpenseCategory {
   }
 }
 
+/// Pedido de exclusão colaborativa de uma despesa de grupo.
+/// A despesa só é removida quando todos os membros reais do grupo aprovarem.
+class ExpenseDeletionRequest {
+  const ExpenseDeletionRequest({
+    required this.requestedBy,
+    required this.approvals,
+    this.scope = 'single',
+    this.requestedAt,
+  });
+
+  final String requestedBy;
+  final Set<String> approvals;
+
+  /// `'single'` (só esta parcela/despesa) ou `'all'` (todas as parcelas).
+  final String scope;
+  final DateTime? requestedAt;
+
+  bool isApprovedBy(String userId) => approvals.contains(userId);
+
+  bool isUnanimouslyApproved(Iterable<String> requiredMemberIds) {
+    final requiredSet = requiredMemberIds.toSet();
+    if (requiredSet.isEmpty) return true;
+    return requiredSet.every(approvals.contains);
+  }
+
+  List<String> pendingMemberIds(Iterable<String> requiredMemberIds) =>
+      requiredMemberIds.where((id) => !approvals.contains(id)).toList();
+
+  ExpenseDeletionRequest withApproval(String userId) {
+    return ExpenseDeletionRequest(
+      requestedBy: requestedBy,
+      approvals: {...approvals, userId},
+      scope: scope,
+      requestedAt: requestedAt,
+    );
+  }
+
+  factory ExpenseDeletionRequest.fromMap(Map<String, dynamic> map) {
+    final rawApprovals = (map['approvals'] as List<dynamic>?) ?? const [];
+    final rawRequestedAt = map['requestedAt'];
+    return ExpenseDeletionRequest(
+      requestedBy: (map['requestedBy'] as String?) ?? '',
+      approvals: rawApprovals.map((e) => e.toString()).toSet(),
+      scope: (map['scope'] as String?) == 'all' ? 'all' : 'single',
+      requestedAt: rawRequestedAt is Timestamp
+          ? rawRequestedAt.toDate()
+          : null,
+    );
+  }
+
+  Map<String, dynamic> toMap() {
+    return {
+      'requestedBy': requestedBy,
+      'approvals': approvals.toList(growable: false),
+      'scope': scope,
+      'requestedAt': requestedAt != null
+          ? Timestamp.fromDate(requestedAt!)
+          : FieldValue.serverTimestamp(),
+    };
+  }
+}
+
 class Expense {
   const Expense({
     required this.id,
@@ -67,6 +129,7 @@ class Expense {
     this.receiptStatus = 'none',
     this.isPaid = false,
     this.paidAt,
+    this.deletionRequest,
     this.createdAt,
   });
 
@@ -113,7 +176,10 @@ class Expense {
   final String receiptStatus; // 'none' | 'pending_upload' | 'synced' | 'error'
   final bool isPaid;
   final DateTime? paidAt;
+  final ExpenseDeletionRequest? deletionRequest;
   final DateTime? createdAt;
+
+  bool get hasDeletionRequest => deletionRequest != null;
 
   /// Define se uma nova despesa deve nascer marcada como paga com base na forma
   /// de pagamento: Pix, Dinheiro, Cartão de Débito e Conta Bancária (à vista)
@@ -222,6 +288,11 @@ class Expense {
       receiptStatus: (data['receiptStatus'] as String?) ?? 'none',
       isPaid: (data['isPaid'] as bool?) ?? false,
       paidAt: rawPaidAt is Timestamp ? rawPaidAt.toDate() : null,
+      deletionRequest: data['deletionRequest'] is Map
+          ? ExpenseDeletionRequest.fromMap(
+              Map<String, dynamic>.from(data['deletionRequest'] as Map),
+            )
+          : null,
       createdAt: rawCreatedAt is Timestamp ? rawCreatedAt.toDate() : null,
     );
   }
@@ -266,6 +337,7 @@ class Expense {
                 ? Timestamp.fromDate(paidAt!)
                 : FieldValue.serverTimestamp())
           : null,
+      'deletionRequest': deletionRequest?.toMap(),
       'updatedAt': FieldValue.serverTimestamp(),
       if (isNew) 'createdAt': FieldValue.serverTimestamp(),
     };
