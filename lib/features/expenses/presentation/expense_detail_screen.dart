@@ -1,12 +1,9 @@
-import 'dart:async';
-
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../core/location/location_providers.dart';
-import '../../../core/storage/receipt_providers.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/currency_utils.dart';
 import '../../../core/utils/financial_period.dart';
@@ -17,6 +14,7 @@ import '../../settings/presentation/local_settings_providers.dart';
 import '../../settings/presentation/settings_providers.dart';
 import '../domain/expense.dart';
 import 'expense_category_ui.dart';
+import 'expense_delete_helper.dart';
 import 'expense_form_screen.dart';
 import 'expense_providers.dart';
 
@@ -40,99 +38,23 @@ class ExpenseDetailScreen extends ConsumerWidget {
     Expense expense,
     List<Expense> allExpenses,
   ) async {
-    final user = ref.read(authStateProvider).value;
-    if (user == null) return;
+    final outcome = args.group != null
+        ? await handleGroupExpenseDeletion(
+            context: context,
+            ref: ref,
+            group: args.group!,
+            expense: expense,
+            allGroupExpenses: allExpenses,
+          )
+        : await confirmAndDeletePersonalExpense(
+            context: context,
+            ref: ref,
+            expense: expense,
+            allPersonalExpenses: allExpenses,
+          );
 
-    final syncService = ref.read(receiptSyncServiceProvider);
-    final expenseRepo = ref.read(expenseRepositoryProvider);
-    final groupId = args.group?.id ?? expense.groupId;
-
-    if (expense.isInstallment && expense.installmentGroupId != null) {
-      final siblingInstallments = allExpenses
-          .where((e) => e.installmentGroupId == expense.installmentGroupId)
-          .toList();
-
-      final choice = await showDialog<String>(
-        context: context,
-        builder: (context) => AlertDialog(
-          title: const Text('Excluir compra parcelada'),
-          content: Text(
-            '"${expense.title}" (${expense.installmentLabel}) faz parte de uma compra em ${expense.installmentTotal}x.',
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(context),
-              child: const Text('Cancelar'),
-            ),
-            TextButton(
-              onPressed: () => Navigator.pop(context, 'single'),
-              child: const Text('Só esta parcela'),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.pop(context, 'all'),
-              child: Text('Todas (${siblingInstallments.length})'),
-            ),
-          ],
-        ),
-      );
-
-      if (choice == 'all') {
-        for (final item in siblingInstallments) {
-          if (item.receiptStorageKey != null &&
-              item.receiptStorageKey!.isNotEmpty) {
-            unawaited(syncService.enqueueDelete(item.receiptStorageKey!));
-          }
-        }
-        expenseRepo.deleteExpensesBatch(
-          ownerId: user.uid,
-          groupId: groupId,
-          expenseIds: siblingInstallments.map((e) => e.id).toList(),
-        );
-        if (context.mounted) context.pop();
-      } else if (choice == 'single') {
-        if (expense.receiptStorageKey != null &&
-            expense.receiptStorageKey!.isNotEmpty) {
-          unawaited(syncService.enqueueDelete(expense.receiptStorageKey!));
-        }
-        expenseRepo.deleteExpense(
-          ownerId: user.uid,
-          groupId: groupId,
-          expenseId: expense.id,
-        );
-        if (context.mounted) context.pop();
-      }
-      return;
-    }
-
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Excluir despesa'),
-        content: Text('Deseja excluir "${expense.title}"?'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: const Text('Cancelar'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: const Text('Excluir'),
-          ),
-        ],
-      ),
-    );
-
-    if (confirmed == true) {
-      if (expense.receiptStorageKey != null &&
-          expense.receiptStorageKey!.isNotEmpty) {
-        unawaited(syncService.enqueueDelete(expense.receiptStorageKey!));
-      }
-      expenseRepo.deleteExpense(
-        ownerId: user.uid,
-        groupId: groupId,
-        expenseId: expense.id,
-      );
-      if (context.mounted) context.pop();
+    if (outcome == ExpenseDeleteOutcome.deleted && context.mounted) {
+      context.pop();
     }
   }
 
@@ -214,6 +136,57 @@ class ExpenseDetailScreen extends ConsumerWidget {
           child: ListView(
             padding: const EdgeInsets.fromLTRB(16, 12, 16, 32),
             children: [
+              if (isGroup && expense.hasDeletionRequest) ...[
+                Card(
+                  color: theme.colorScheme.errorContainer,
+                  child: Padding(
+                    padding: const EdgeInsets.all(14),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Row(
+                          children: [
+                            Icon(
+                              Icons.how_to_vote_outlined,
+                              color: theme.colorScheme.onErrorContainer,
+                              size: 20,
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                'Exclusão pendente de confirmação (${group.memberIds.where(expense.deletionRequest!.isApprovedBy).length}/${group.memberIds.length})',
+                                style: theme.textTheme.titleSmall?.copyWith(
+                                  fontWeight: FontWeight.w800,
+                                  color: theme.colorScheme.onErrorContainer,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 6),
+                        Text(
+                          'Solicitado por ${group.memberName(expense.deletionRequest!.requestedBy)}. Todos os membros precisam confirmar para excluir.',
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: theme.colorScheme.onErrorContainer,
+                          ),
+                        ),
+                        const SizedBox(height: 10),
+                        FilledButton.icon(
+                          style: FilledButton.styleFrom(
+                            backgroundColor: theme.colorScheme.error,
+                            foregroundColor: theme.colorScheme.onError,
+                          ),
+                          onPressed: () =>
+                              _confirmDelete(context, ref, expense, allExpenses),
+                          icon: const Icon(Icons.check_rounded, size: 18),
+                          label: const Text('Responder pedido de exclusão'),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 12),
+              ],
               // ── Hero Card ──
               Container(
                 decoration: BoxDecoration(

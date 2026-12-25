@@ -13,6 +13,7 @@ import '../../../core/utils/currency_utils.dart';
 import '../../auth/presentation/auth_providers.dart';
 import '../../expenses/domain/expense.dart';
 import '../../expenses/presentation/expense_category_ui.dart';
+import '../../expenses/presentation/expense_delete_helper.dart';
 import '../../expenses/presentation/expense_detail_screen.dart';
 import '../../expenses/presentation/expense_form_screen.dart';
 import '../../expenses/presentation/expense_providers.dart';
@@ -802,6 +803,66 @@ class GroupDetailScreen extends ConsumerWidget {
                                                   ),
                                                 ),
                                               ),
+                                            if (expense.hasDeletionRequest) ...[
+                                              const SizedBox(height: 5),
+                                              Builder(
+                                                builder: (context) {
+                                                  final req =
+                                                      expense.deletionRequest!;
+                                                  final approvedCount = group
+                                                      .memberIds
+                                                      .where(req.isApprovedBy)
+                                                      .length;
+                                                  final totalRequired =
+                                                      group.memberIds.length;
+                                                  return InkWell(
+                                                    borderRadius:
+                                                        BorderRadius.circular(
+                                                          8,
+                                                        ),
+                                                    onTap: () =>
+                                                        handleGroupExpenseDeletion(
+                                                          context: context,
+                                                          ref: ref,
+                                                          group: group,
+                                                          expense: expense,
+                                                          allGroupExpenses:
+                                                              expenses,
+                                                        ),
+                                                    child: Container(
+                                                      padding:
+                                                          const EdgeInsets.symmetric(
+                                                            horizontal: 8,
+                                                            vertical: 3,
+                                                          ),
+                                                      decoration: BoxDecoration(
+                                                        color: theme
+                                                            .colorScheme
+                                                            .errorContainer,
+                                                        borderRadius:
+                                                            BorderRadius.circular(
+                                                              8,
+                                                            ),
+                                                      ),
+                                                      child: Text(
+                                                        'Exclusão pendente ($approvedCount/$totalRequired) · Responder',
+                                                        style: theme
+                                                            .textTheme
+                                                            .labelSmall
+                                                            ?.copyWith(
+                                                              color: theme
+                                                                  .colorScheme
+                                                                  .onErrorContainer,
+                                                              fontWeight:
+                                                                  FontWeight
+                                                                      .w800,
+                                                            ),
+                                                      ),
+                                                    ),
+                                                  );
+                                                },
+                                              ),
+                                            ],
                                           ],
                                         ),
                                       ),
@@ -814,8 +875,8 @@ class GroupDetailScreen extends ConsumerWidget {
                                             visualDensity:
                                                 VisualDensity.compact,
                                             constraints: const BoxConstraints(
-                                              minWidth: 32,
-                                              minHeight: 32,
+                                              minWidth: 30,
+                                              minHeight: 30,
                                             ),
                                             padding: EdgeInsets.zero,
                                             icon: Icon(
@@ -836,8 +897,8 @@ class GroupDetailScreen extends ConsumerWidget {
                                             visualDensity:
                                                 VisualDensity.compact,
                                             constraints: const BoxConstraints(
-                                              minWidth: 32,
-                                              minHeight: 32,
+                                              minWidth: 30,
+                                              minHeight: 30,
                                             ),
                                             padding: EdgeInsets.zero,
                                             icon: Icon(
@@ -854,6 +915,33 @@ class GroupDetailScreen extends ConsumerWidget {
                                                 existing: expense,
                                               ),
                                             ),
+                                          ),
+                                          IconButton(
+                                            tooltip: expense.hasDeletionRequest
+                                                ? 'Responder pedido de exclusão'
+                                                : 'Excluir despesa',
+                                            visualDensity:
+                                                VisualDensity.compact,
+                                            constraints: const BoxConstraints(
+                                              minWidth: 30,
+                                              minHeight: 30,
+                                            ),
+                                            padding: EdgeInsets.zero,
+                                            icon: Icon(
+                                              expense.hasDeletionRequest
+                                                  ? Icons.how_to_vote_outlined
+                                                  : Icons.delete_outline,
+                                              size: 18,
+                                              color: theme.colorScheme.error,
+                                            ),
+                                            onPressed: () =>
+                                                handleGroupExpenseDeletion(
+                                                  context: context,
+                                                  ref: ref,
+                                                  group: group,
+                                                  expense: expense,
+                                                  allGroupExpenses: expenses,
+                                                ),
                                           ),
                                         ],
                                       ),

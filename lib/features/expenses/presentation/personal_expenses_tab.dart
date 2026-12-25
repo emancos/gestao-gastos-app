@@ -13,6 +13,7 @@ import '../../settings/presentation/local_settings_providers.dart';
 import '../../settings/presentation/settings_providers.dart';
 import '../domain/expense.dart';
 import 'expense_category_ui.dart';
+import 'expense_delete_helper.dart';
 import 'expense_detail_screen.dart';
 import 'expense_form_screen.dart';
 import 'expense_providers.dart';
@@ -771,6 +772,12 @@ class _PersonalExpensesTabState extends ConsumerState<PersonalExpensesTab> {
                                     existing: searchGrouped[mKey]![i],
                                   ),
                                 ),
+                                onDelete: () => confirmAndDeletePersonalExpense(
+                                  context: context,
+                                  ref: ref,
+                                  expense: searchGrouped[mKey]![i],
+                                  allPersonalExpenses: expenses,
+                                ),
                                 onOpenLocation:
                                     searchGrouped[mKey]![i].hasLocation
                                     ? () => ref
@@ -871,6 +878,12 @@ class _PersonalExpensesTabState extends ConsumerState<PersonalExpensesTab> {
                                   existing: visibleMonthExpenses[i],
                                 ),
                               ),
+                              onDelete: () => confirmAndDeletePersonalExpense(
+                                context: context,
+                                ref: ref,
+                                expense: visibleMonthExpenses[i],
+                                allPersonalExpenses: expenses,
+                              ),
                               onOpenLocation:
                                   visibleMonthExpenses[i].hasLocation
                                   ? () => ref
@@ -902,6 +915,7 @@ class _ExpenseStripeRow extends StatelessWidget {
     required this.onTogglePaid,
     required this.onView,
     required this.onEdit,
+    required this.onDelete,
     this.highlightQuery = '',
     this.onOpenLocation,
   });
@@ -912,6 +926,7 @@ class _ExpenseStripeRow extends StatelessWidget {
   final VoidCallback onTogglePaid;
   final VoidCallback onView;
   final VoidCallback onEdit;
+  final VoidCallback onDelete;
   final String highlightQuery;
   final VoidCallback? onOpenLocation;
 
@@ -1129,8 +1144,8 @@ class _ExpenseStripeRow extends StatelessWidget {
                     tooltip: 'Editar despesa',
                     visualDensity: VisualDensity.compact,
                     constraints: const BoxConstraints(
-                      minWidth: 32,
-                      minHeight: 32,
+                      minWidth: 30,
+                      minHeight: 30,
                     ),
                     padding: EdgeInsets.zero,
                     icon: Icon(
@@ -1139,6 +1154,21 @@ class _ExpenseStripeRow extends StatelessWidget {
                       color: theme.colorScheme.onSurfaceVariant,
                     ),
                     onPressed: onEdit,
+                  ),
+                  IconButton(
+                    tooltip: 'Excluir despesa',
+                    visualDensity: VisualDensity.compact,
+                    constraints: const BoxConstraints(
+                      minWidth: 30,
+                      minHeight: 30,
+                    ),
+                    padding: EdgeInsets.zero,
+                    icon: Icon(
+                      Icons.delete_outline,
+                      size: 18,
+                      color: theme.colorScheme.error,
+                    ),
+                    onPressed: onDelete,
                   ),
                 ],
               ),
