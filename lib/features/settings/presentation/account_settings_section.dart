@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:share_plus/share_plus.dart';
 
@@ -85,6 +86,15 @@ class AccountSettingsSection extends ConsumerWidget {
             title: const Text('Conta conectada'),
             subtitle: Text(repo.email!),
           ),
+        ListTile(
+          leading: const Icon(Icons.cloud_sync_outlined),
+          title: const Text('Backup no Google Drive'),
+          subtitle: const Text(
+            'Salvar e restaurar suas despesas pessoais no seu Google Drive.',
+          ),
+          trailing: const Icon(Icons.chevron_right_rounded),
+          onTap: () => context.push('/google-drive-backup'),
+        ),
         ListTile(
           leading: const Icon(Icons.file_download_outlined),
           title: const Text('Exportar meus dados (CSV)'),

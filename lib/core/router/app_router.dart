@@ -16,6 +16,7 @@ import '../../features/finance/presentation/extra_incomes_screen.dart';
 import '../../features/finance/presentation/fixed_expenses_screen.dart';
 import '../../features/settings/presentation/about_screen.dart';
 import '../../features/settings/presentation/expense_categories_screen.dart';
+import '../../features/settings/presentation/google_drive_backup_screen.dart';
 import '../../features/settings/presentation/settings_screen.dart';
 import '../../features/groups/presentation/group_detail_screen.dart';
 import '../../features/payment_methods/presentation/group_payment_methods_screen.dart';
@@ -60,6 +61,10 @@ final appRouterProvider = Provider<GoRouter>((ref) {
       GoRoute(
         path: '/settings',
         builder: (context, state) => const SettingsScreen(),
+      ),
+      GoRoute(
+        path: '/google-drive-backup',
+        builder: (context, state) => const GoogleDriveBackupScreen(),
       ),
       GoRoute(
         path: '/expense-categories',
