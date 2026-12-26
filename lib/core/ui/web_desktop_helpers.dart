@@ -79,3 +79,28 @@ Future<void> openExpenseFormAdaptive(
   }
   await context.push('/expense-form', extra: args);
 }
+
+/// Abre um painel de detalhamento do Dashboard de forma adaptativa:
+/// - Desktop (`>= 1024px`): Drawer lateral direito (`showRightSideDrawer`).
+/// - Celular (`< 1024px`): Bottom Sheet modal (`showModalBottomSheet`).
+Future<T?> showDashboardDetailPanel<T>({
+  required BuildContext context,
+  required WidgetBuilder builder,
+  double desktopWidth = 480,
+  bool showDragHandle = true,
+}) {
+  if (isWebDesktopLayout(context)) {
+    return showRightSideDrawer<T>(
+      context: context,
+      width: desktopWidth,
+      child: SafeArea(child: Builder(builder: builder)),
+    );
+  }
+  return showModalBottomSheet<T>(
+    context: context,
+    isScrollControlled: true,
+    useSafeArea: true,
+    showDragHandle: showDragHandle,
+    builder: builder,
+  );
+}

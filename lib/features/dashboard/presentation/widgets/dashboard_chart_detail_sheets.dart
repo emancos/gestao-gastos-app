@@ -2,6 +2,7 @@ import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../../core/theme/app_theme.dart';
+import '../../../../core/ui/web_desktop_helpers.dart';
 import '../../../../core/utils/currency_utils.dart';
 import '../../../../core/utils/dashboard_calculator.dart';
 import 'dashboard_charts.dart';
@@ -12,10 +13,10 @@ Future<void> showCategoryChartDetailSheet(
   BuildContext context, {
   required DashboardSummary summary,
 }) {
-  return showModalBottomSheet<void>(
+  return showDashboardDetailPanel<void>(
     context: context,
-    isScrollControlled: true,
-    useSafeArea: true,
+    desktopWidth: 540,
+    showDragHandle: false,
     builder: (context) => _CategoryChartDetailSheet(summary: summary),
   );
 }
@@ -27,10 +28,10 @@ Future<void> showForecastChartDetailSheet(
   required DashboardSummary summary,
   required void Function(int year, int month) onSelectMonth,
 }) {
-  return showModalBottomSheet<void>(
+  return showDashboardDetailPanel<void>(
     context: context,
-    isScrollControlled: true,
-    useSafeArea: true,
+    desktopWidth: 540,
+    showDragHandle: false,
     builder: (context) => _ForecastChartDetailSheet(
       summary: summary,
       onSelectMonth: onSelectMonth,
@@ -43,10 +44,10 @@ Future<void> showCompositionDetailSheet(
   BuildContext context, {
   required DashboardSummary summary,
 }) {
-  return showModalBottomSheet<void>(
+  return showDashboardDetailPanel<void>(
     context: context,
-    isScrollControlled: true,
-    useSafeArea: true,
+    desktopWidth: 520,
+    showDragHandle: false,
     builder: (context) => _CompositionDetailSheet(summary: summary),
   );
 }

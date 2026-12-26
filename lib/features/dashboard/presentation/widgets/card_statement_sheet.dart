@@ -3,6 +3,7 @@ import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../../core/theme/app_theme.dart';
+import '../../../../core/ui/web_desktop_helpers.dart';
 import '../../../../core/utils/currency_utils.dart';
 import '../../../../core/utils/dashboard_calculator.dart';
 import '../../../expenses/presentation/expense_category_ui.dart';
@@ -17,11 +18,9 @@ Future<void> showCardStatementSheet(
   required int year,
   required int month,
 }) {
-  return showModalBottomSheet<void>(
+  return showDashboardDetailPanel<void>(
     context: context,
-    isScrollControlled: true,
-    useSafeArea: true,
-    showDragHandle: true,
+    desktopWidth: 520,
     builder: (ctx) => _CardStatementSheet(card: card, year: year, month: month),
   );
 }
@@ -56,10 +55,11 @@ class _CardStatementSheet extends StatelessWidget {
         ? card.totalChargedInCents
         : card.myShareInCents;
 
+    final isDesktop = isWebDesktopLayout(context);
     return DraggableScrollableSheet(
-      initialChildSize: 0.72,
-      minChildSize: 0.45,
-      maxChildSize: 0.94,
+      initialChildSize: isDesktop ? 1.0 : 0.72,
+      minChildSize: isDesktop ? 1.0 : 0.45,
+      maxChildSize: isDesktop ? 1.0 : 0.94,
       expand: false,
       builder: (context, scrollController) {
         return ListView(
