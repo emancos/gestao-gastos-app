@@ -14,6 +14,7 @@ import '../../../settings/presentation/settings_providers.dart';
 import '../dashboard_providers.dart';
 import 'dashboard_chart_detail_sheets.dart';
 import 'dashboard_charts.dart';
+import 'dashboard_detail_sheets.dart';
 import 'dashboard_settlement_card.dart';
 
 const List<String> _ptBrMonthFull = [
@@ -234,11 +235,17 @@ class DashboardSalaryCard extends ConsumerWidget {
           ),
         ],
       ),
-      child: Padding(
-        padding: const EdgeInsets.all(20),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
+      child: Material(
+        color: Colors.transparent,
+        borderRadius: BorderRadius.circular(24),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: () => showSavingsDetailSheet(context, summary: summary),
+          child: Padding(
+            padding: const EdgeInsets.all(20),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
             Row(
               children: [
                 Expanded(
@@ -548,6 +555,8 @@ class DashboardSalaryCard extends ConsumerWidget {
             ],
           ],
         ),
+      ),
+      ),
       ),
     );
   }

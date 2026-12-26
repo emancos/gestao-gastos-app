@@ -10,6 +10,7 @@ import 'dashboard_providers.dart';
 import 'widgets/dashboard_chart_detail_sheets.dart';
 import 'widgets/dashboard_charts.dart';
 import 'widgets/dashboard_debt_cards.dart';
+import 'widgets/dashboard_detail_sheets.dart';
 import 'widgets/dashboard_group_debt_alert.dart';
 import 'widgets/dashboard_overview_cards.dart';
 import 'widgets/dashboard_settlement_card.dart';
@@ -399,6 +400,7 @@ class _DesktopKpiStrip extends StatelessWidget {
                   : 'Configure em Financeiro'),
         badgeText: hasIncome ? 'Ativa' : 'Opcional',
         badgeColor: hasIncome ? positive : theme.colorScheme.onSurfaceVariant,
+        onTap: () => showIncomeDetailSheet(context, summary: summary),
       ),
       _DesktopKpiCard(
         label: 'Total comprometido',
@@ -409,6 +411,7 @@ class _DesktopKpiStrip extends StatelessWidget {
         badgeColor: (ratio ?? 0) > 0.85
             ? negative
             : theme.colorScheme.primary,
+        onTap: () => showCompositionDetailSheet(context, summary: summary),
       ),
       _DesktopKpiCard(
         label: 'Sobra prevista',
@@ -427,6 +430,7 @@ class _DesktopKpiStrip extends StatelessWidget {
         badgeColor: remaining == null
             ? theme.colorScheme.onSurfaceVariant
             : (remaining >= 0 ? positive : negative),
+        onTap: () => showSavingsDetailSheet(context, summary: summary),
       ),
       _DesktopKpiCard(
         label: 'Dívidas em cartões',
@@ -436,6 +440,7 @@ class _DesktopKpiStrip extends StatelessWidget {
             : '${summary.myCards.length} cartão(ões) com lançamentos',
         badgeText: '${summary.myCards.length} cartão(ões)',
         badgeColor: theme.colorScheme.secondary,
+        onTap: () => showCardsOverviewSheet(context, summary: summary),
       ),
     ];
 
@@ -482,6 +487,7 @@ class _DesktopKpiCard extends StatelessWidget {
     required this.subtitle,
     required this.badgeText,
     required this.badgeColor,
+    required this.onTap,
     this.valueColor,
   });
 
@@ -490,6 +496,7 @@ class _DesktopKpiCard extends StatelessWidget {
   final String subtitle;
   final String badgeText;
   final Color badgeColor;
+  final VoidCallback onTap;
   final Color? valueColor;
 
   @override
@@ -497,77 +504,93 @@ class _DesktopKpiCard extends StatelessWidget {
     final theme = Theme.of(context);
     return Card(
       margin: EdgeInsets.zero,
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    label,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: theme.textTheme.labelMedium?.copyWith(
-                      color: theme.colorScheme.onSurfaceVariant,
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Flexible(
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 8,
-                      vertical: 3,
-                    ),
-                    decoration: BoxDecoration(
-                      color: badgeColor.withValues(alpha: 0.14),
-                      borderRadius: BorderRadius.circular(999),
-                    ),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Row(
+                children: [
+                  Expanded(
                     child: Text(
-                      badgeText,
+                      label,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        color: badgeColor,
-                        fontSize: 11,
+                      style: theme.textTheme.labelMedium?.copyWith(
+                        color: theme.colorScheme.onSurfaceVariant,
                         fontWeight: FontWeight.w700,
                       ),
                     ),
                   ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 8),
-            SizedBox(
-              height: 30,
-              child: FittedBox(
-                fit: BoxFit.scaleDown,
-                alignment: Alignment.centerLeft,
-                child: Text(
-                  value,
-                  maxLines: 1,
-                  style: theme.textTheme.headlineSmall?.copyWith(
-                    fontWeight: FontWeight.w800,
-                    color: valueColor ?? theme.colorScheme.onSurface,
-                    fontFeatures: const [FontFeature.tabularFigures()],
+                  const SizedBox(width: 8),
+                  Flexible(
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 3,
+                      ),
+                      decoration: BoxDecoration(
+                        color: badgeColor.withValues(alpha: 0.14),
+                        borderRadius: BorderRadius.circular(999),
+                      ),
+                      child: Text(
+                        badgeText,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: badgeColor,
+                          fontSize: 11,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              SizedBox(
+                height: 30,
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: Alignment.centerLeft,
+                  child: Text(
+                    value,
+                    maxLines: 1,
+                    style: theme.textTheme.headlineSmall?.copyWith(
+                      fontWeight: FontWeight.w800,
+                      color: valueColor ?? theme.colorScheme.onSurface,
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
                   ),
                 ),
               ),
-            ),
-            const SizedBox(height: 4),
-            Text(
-              subtitle,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: theme.textTheme.bodySmall?.copyWith(
-                color: theme.colorScheme.onSurfaceVariant,
+              const SizedBox(height: 4),
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      subtitle,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: theme.colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 4),
+                  Icon(
+                    Icons.chevron_right_rounded,
+                    size: 16,
+                    color: theme.colorScheme.primary,
+                  ),
+                ],
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );
