@@ -70,10 +70,16 @@ class _VaultGateState extends ConsumerState<VaultGate> {
     });
 
     try {
-      final userSnap = await FirebaseFirestore.instance
+      final userRef = FirebaseFirestore.instance
           .collection('users')
-          .doc(user.uid)
-          .get();
+          .doc(user.uid);
+      DocumentSnapshot<Map<String, dynamic>> userSnap;
+      try {
+        // Prioriza o servidor para nunca ler um `vault` desatualizado do cache do navegador
+        userSnap = await userRef.get(const GetOptions(source: Source.server));
+      } catch (_) {
+        userSnap = await userRef.get();
+      }
       final vaultMeta = VaultMetadata.fromMap(
         (userSnap.data()?['vault'] as Map?)?.cast<String, dynamic>(),
       );
@@ -247,7 +253,22 @@ class _VaultSetupScreenState extends State<_VaultSetupScreen> {
     });
 
     try {
-      final dek = PersonalVaultCrypto.generateDek();
+      Uint8List? existingDriveDek;
+      if (_useDrive) {
+        setState(
+          () => _progressStage =
+              'Verificando se já existe chave no seu Google Drive...',
+        );
+        try {
+          existingDriveDek = await widget.driveKeyService.fetchDekFromDrive(
+            uid: user.uid,
+          );
+        } catch (_) {
+          // Segue para gerar/salvar se ainda não houver arquivo no Drive
+        }
+      }
+
+      final dek = existingDriveDek ?? PersonalVaultCrypto.generateDek();
       final keyCheck = await PersonalVaultCrypto.createKeyCheck(dek);
 
       Map<String, dynamic>? wrappedDek;
@@ -259,7 +280,7 @@ class _VaultSetupScreenState extends State<_VaultSetupScreen> {
         );
       }
 
-      if (_useDrive) {
+      if (_useDrive && existingDriveDek == null) {
         setState(
           () => _progressStage =
               'Salvando chave no seu Google Drive privado...',
@@ -283,6 +304,7 @@ class _VaultSetupScreenState extends State<_VaultSetupScreen> {
       // Salva localmente e ativa na sessão
       await widget.localStore.saveDek(user.uid, dek);
       PersonalVaultSession.instance.unlock(user.uid, dek);
+      await GroupVaultService().loadAllUserGroupKeys(uid: user.uid);
 
       // Migra dados pessoais já salvos em lotes idempotentes
       final report = await widget.migrationService.migrateUserPersonalData(
