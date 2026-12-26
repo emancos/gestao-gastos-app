@@ -7,7 +7,7 @@ services:
     container_name: contacerta-web
     restart: unless-stopped
     ports:
-      # Exposto no host para acesso via Nginx Proxy Manager (ex.: 172.27.0.1:8095)
+      # Exposto no host para acesso pelo Nginx Proxy Manager (ex.: 172.27.0.1:8095)
       - "${WEB_BIND_ADDR:-0.0.0.0}:${WEB_PORT:-8095}:80"
     mem_limit: 64m
     cpus: "0.25"
@@ -16,3 +16,8 @@ services:
       - /var/cache/nginx
       - /var/run
       - /tmp
+    logging:
+      driver: json-file
+      options:
+        max-size: "5m"
+        max-file: "3"
