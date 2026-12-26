@@ -327,125 +327,121 @@ class GroupDetailScreen extends ConsumerWidget {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                'Total do grupo',
-                                style: theme.textTheme.labelMedium?.copyWith(
-                                  color: theme.colorScheme.onSurfaceVariant,
-                                ),
-                              ),
-                              Text(
-                                CurrencyUtils.formatCents(totalGroupCents),
-                                style: theme.textTheme.headlineSmall?.copyWith(
-                                  fontWeight: FontWeight.bold,
-                                ),
-                              ),
-                            ],
-                          ),
-                          Builder(
-                            builder: (context) {
-                              final groupKey = PersonalVaultSession.instance
-                                  .groupKeyFor(group.id);
-                              final hasE2e = groupKey != null;
+                      Text(
+                        'Total do grupo',
+                        style: theme.textTheme.labelMedium?.copyWith(
+                          color: theme.colorScheme.onSurfaceVariant,
+                        ),
+                      ),
+                      Text(
+                        CurrencyUtils.formatCents(totalGroupCents),
+                        style: theme.textTheme.headlineSmall?.copyWith(
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                      const SizedBox(height: 10),
+                      Builder(
+                        builder: (context) {
+                          final groupKey = PersonalVaultSession.instance
+                              .groupKeyFor(group.id);
+                          final hasE2e = groupKey != null;
 
-                              return Wrap(
-                                spacing: 6,
-                                runSpacing: 6,
-                                alignment: WrapAlignment.end,
-                                children: [
-                                  ActionChip(
-                                    avatar: Icon(
-                                      hasE2e
-                                          ? Icons.lock_rounded
-                                          : Icons.copy_rounded,
-                                      size: 16,
+                          return Wrap(
+                            spacing: 8,
+                            runSpacing: 8,
+                            children: [
+                              ActionChip(
+                                avatar: Icon(
+                                  hasE2e
+                                      ? Icons.lock_rounded
+                                      : Icons.copy_rounded,
+                                  size: 16,
+                                ),
+                                label: Text(
+                                  'Código: ${group.inviteCode}',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                                onPressed: () {
+                                  final textToCopy = hasE2e
+                                      ? GroupVaultService.formatEncryptedInvite(
+                                          inviteCode: group.inviteCode,
+                                          groupKey: groupKey,
+                                        )
+                                      : group.inviteCode;
+                                  Clipboard.setData(
+                                    ClipboardData(text: textToCopy),
+                                  );
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    SnackBar(
+                                      content: Text(
+                                        hasE2e
+                                            ? 'Convite criptografado copiado! Compartilhe com os participantes.'
+                                            : 'Código de convite copiado!',
+                                      ),
                                     ),
-                                    label: Text('Código: ${group.inviteCode}'),
-                                    onPressed: () {
-                                      final textToCopy = hasE2e
-                                          ? GroupVaultService
-                                                .formatEncryptedInvite(
-                                                  inviteCode: group.inviteCode,
-                                                  groupKey: groupKey,
-                                                )
-                                          : group.inviteCode;
-                                      Clipboard.setData(
-                                        ClipboardData(text: textToCopy),
+                                  );
+                                },
+                              ),
+                              if (!hasE2e && currentUserId != null)
+                                ActionChip(
+                                  avatar: const Icon(
+                                    Icons.enhanced_encryption_outlined,
+                                    size: 16,
+                                  ),
+                                  label: const Text(
+                                    'Criptografar grupo',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                  onPressed: () async {
+                                    final messenger = ScaffoldMessenger.of(
+                                      context,
+                                    );
+                                    messenger.showSnackBar(
+                                      const SnackBar(
+                                        content: Text(
+                                          'Ativando criptografia e migrando despesas do grupo...',
+                                        ),
+                                      ),
+                                    );
+                                    try {
+                                      final res = await GroupVaultService()
+                                          .migrateExistingGroup(
+                                            uid: currentUserId,
+                                            groupId: group.id,
+                                          );
+                                      final invite =
+                                          GroupVaultService.formatEncryptedInvite(
+                                            inviteCode: group.inviteCode,
+                                            groupKey: res.groupKey,
+                                          );
+                                      await Clipboard.setData(
+                                        ClipboardData(text: invite),
                                       );
-                                      ScaffoldMessenger.of(
-                                        context,
-                                      ).showSnackBar(
+                                      messenger.hideCurrentSnackBar();
+                                      messenger.showSnackBar(
                                         SnackBar(
                                           content: Text(
-                                            hasE2e
-                                                ? 'Convite criptografado copiado! Compartilhe com os participantes.'
-                                                : 'Código de convite copiado!',
+                                            'Grupo criptografado (${res.migratedDocs} registro(s))! Novo convite copiado.',
                                           ),
                                         ),
                                       );
-                                    },
-                                  ),
-                                  if (!hasE2e && currentUserId != null)
-                                    ActionChip(
-                                      avatar: const Icon(
-                                        Icons.enhanced_encryption_outlined,
-                                        size: 16,
-                                      ),
-                                      label: const Text('Criptografar grupo'),
-                                      onPressed: () async {
-                                        final messenger =
-                                            ScaffoldMessenger.of(context);
-                                        messenger.showSnackBar(
-                                          const SnackBar(
-                                            content: Text(
-                                              'Ativando criptografia e migrando despesas do grupo...',
-                                            ),
+                                    } catch (e) {
+                                      messenger.hideCurrentSnackBar();
+                                      messenger.showSnackBar(
+                                        SnackBar(
+                                          content: Text(
+                                            'Erro ao criptografar grupo: $e',
                                           ),
-                                        );
-                                        try {
-                                          final res = await GroupVaultService()
-                                              .migrateExistingGroup(
-                                                uid: currentUserId,
-                                                groupId: group.id,
-                                              );
-                                          final invite = GroupVaultService
-                                              .formatEncryptedInvite(
-                                                inviteCode: group.inviteCode,
-                                                groupKey: res.groupKey,
-                                              );
-                                          await Clipboard.setData(
-                                            ClipboardData(text: invite),
-                                          );
-                                          messenger.hideCurrentSnackBar();
-                                          messenger.showSnackBar(
-                                            SnackBar(
-                                              content: Text(
-                                                'Grupo criptografado (${res.migratedDocs} registro(s))! Novo convite copiado.',
-                                              ),
-                                            ),
-                                          );
-                                        } catch (e) {
-                                          messenger.hideCurrentSnackBar();
-                                          messenger.showSnackBar(
-                                            SnackBar(
-                                              content: Text(
-                                                'Erro ao criptografar grupo: $e',
-                                              ),
-                                            ),
-                                          );
-                                        }
-                                      },
-                                    ),
-                                ],
-                              );
-                            },
-                          ),
-                        ],
+                                        ),
+                                      );
+                                    }
+                                  },
+                                ),
+                            ],
+                          );
+                        },
                       ),
                       const SizedBox(height: 12),
                       Wrap(
