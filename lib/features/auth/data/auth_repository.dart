@@ -3,6 +3,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:google_sign_in/google_sign_in.dart';
 
+import '../../../core/security/personal_vault_service.dart';
 import '../domain/app_user.dart';
 
 class AuthFailure implements Exception {
@@ -137,6 +138,7 @@ class AuthRepository {
   }
 
   Future<void> signOut() async {
+    PersonalVaultSession.instance.lock();
     if (!kIsWeb) {
       try {
         await GoogleSignIn.instance.signOut();

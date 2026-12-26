@@ -110,6 +110,15 @@ class AccountSettingsSection extends ConsumerWidget {
             subtitle: Text(repo.email!),
           ),
         ListTile(
+          leading: const Icon(Icons.verified_user_outlined),
+          title: const Text('Criptografia Zero-Knowledge'),
+          subtitle: const Text(
+            'Código de recuperação, chave no Google Drive e status do cofre.',
+          ),
+          trailing: const Icon(Icons.chevron_right_rounded),
+          onTap: () => context.push('/vault-settings'),
+        ),
+        ListTile(
           leading: const Icon(Icons.cloud_sync_outlined),
           title: const Text('Backup no Google Drive'),
           subtitle: const Text(

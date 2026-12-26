@@ -21,6 +21,7 @@ import '../../features/settings/presentation/settings_screen.dart';
 import '../../features/groups/presentation/group_detail_screen.dart';
 import '../../features/payment_methods/presentation/group_payment_methods_screen.dart';
 import '../../features/payment_methods/presentation/payment_methods_screen.dart';
+import '../../features/security/presentation/vault_gate.dart';
 
 final appRouterProvider = Provider<GoRouter>((ref) {
   final auth = FirebaseAuth.instance;
@@ -49,7 +50,14 @@ final appRouterProvider = Provider<GoRouter>((ref) {
         path: '/register',
         builder: (context, state) => const RegisterScreen(),
       ),
-      GoRoute(path: '/home', builder: (context, state) => const HomeScreen()),
+      GoRoute(
+        path: '/home',
+        builder: (context, state) => const VaultGate(child: HomeScreen()),
+      ),
+      GoRoute(
+        path: '/vault-settings',
+        builder: (context, state) => const VaultSettingsScreen(),
+      ),
       GoRoute(
         path: '/payment-methods',
         builder: (context, state) => const PaymentMethodsScreen(),
