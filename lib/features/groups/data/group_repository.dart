@@ -4,6 +4,8 @@ import 'dart:math';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:uuid/uuid.dart';
 
+import '../../../core/security/group_vault_service.dart';
+import '../../../core/security/personal_vault_service.dart';
 import '../domain/group.dart';
 
 class GroupActionException implements Exception {
@@ -80,20 +82,31 @@ class GroupRepository {
       ).toMap();
     }
 
-    unawaited(
-      _groups.doc(groupId).set({
+    final groupKey = PersonalVaultCrypto.generateDek();
+    PersonalVaultSession.instance.setGroupKey(groupId, groupKey);
+
+    unawaited(() async {
+      final keyCheck = await PersonalVaultCrypto.createKeyCheck(groupKey);
+      await _groups.doc(groupId).set({
         'name': name.trim(),
         'description': description?.trim().isNotEmpty == true
             ? description!.trim()
             : null,
         'createdBy': creatorId,
         'inviteCode': inviteCode,
+        'encEnabled': true,
+        'keyCheck': keyCheck,
         'memberIds': [creatorId],
         'members': membersMap,
         'createdAt': FieldValue.serverTimestamp(),
         'updatedAt': FieldValue.serverTimestamp(),
-      }),
-    );
+      });
+      await GroupVaultService(firestore: _firestore).saveGroupKeyForUser(
+        uid: creatorId,
+        groupId: groupId,
+        groupKey: groupKey,
+      );
+    }());
 
     return groupId;
   }
@@ -115,13 +128,15 @@ class GroupRepository {
   }
 
   /// Entra em um grupo existente usando o código de convite (requer conexão).
+  /// Aceita tanto o formato criptografado (`CODIGO.CHAVE`) quanto o legado (`CODIGO`).
   Future<String> joinGroupByCode({
     required String inviteCode,
     required String userId,
     required String userName,
     required String userEmail,
   }) async {
-    final normalizedCode = inviteCode.trim().toUpperCase();
+    final parsed = GroupVaultService.parseInviteInput(inviteCode);
+    final normalizedCode = parsed.inviteCode;
     if (normalizedCode.length < 4) {
       throw const GroupActionException('Informe um código de convite válido.');
     }
@@ -138,8 +153,31 @@ class GroupRepository {
     }
 
     final doc = query.docs.first;
+    final data = doc.data();
+    final keyCheck = (data['keyCheck'] as Map?)?.cast<String, dynamic>();
+    final groupKey = parsed.groupKey;
+
+    if (groupKey != null) {
+      if (keyCheck != null) {
+        final valid = await PersonalVaultCrypto.verifyKeyCheck(
+          keyCheck,
+          groupKey,
+        );
+        if (!valid) {
+          throw const GroupActionException(
+            'A chave de criptografia do convite é inválida. Peça o código completo novamente.',
+          );
+        }
+      }
+      await GroupVaultService(firestore: _firestore).saveGroupKeyForUser(
+        uid: userId,
+        groupId: doc.id,
+        groupKey: groupKey,
+      );
+    }
+
     final existingMemberIds =
-        (doc.data()['memberIds'] as List<dynamic>?) ?? const [];
+        (data['memberIds'] as List<dynamic>?) ?? const [];
     if (existingMemberIds.contains(userId)) {
       return doc.id;
     }

@@ -60,12 +60,12 @@ service cloud.firestore {
           && newData.members[request.auth.uid].isGuest == false;
       }
 
-      // Edição por quem já é membro (nome, descrição, convidados).
+      // Edição por quem já é membro (nome, descrição, convidados, ativação de criptografia).
       // Não permite alterar createdBy, inviteCode nem a lista memberIds.
       function isMemberEditing() {
         return request.auth.uid in resource.data.memberIds
           && request.resource.data.diff(resource.data).affectedKeys()
-               .hasOnly(['name', 'description', 'members', 'updatedAt']);
+               .hasOnly(['name', 'description', 'members', 'encEnabled', 'keyCheck', 'updatedAt']);
       }
 
       // Leitura direta: membros (ou documento já inexistente, para os streams

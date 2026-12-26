@@ -18,9 +18,9 @@ class GroupsTab extends ConsumerWidget {
         title: const Text('Entrar em um grupo'),
         content: TextField(
           controller: codeController,
-          textCapitalization: TextCapitalization.characters,
           decoration: const InputDecoration(
-            labelText: 'Código de convite (ex: A7K9P2)',
+            labelText: 'Código de convite do grupo',
+            hintText: 'Cole o código completo compartilhado',
           ),
         ),
         actions: [
