@@ -1,0 +1,212 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Política de Privacidade — ContaCerta</title>
+  <link rel="icon" type="image/png" href="favicon.png?v=2">
+  <style>
+    :root {
+      color-scheme: light dark;
+      --bg: #f8fafc;
+      --surface: #ffffff;
+      --text: #0f172a;
+      --muted: #475569;
+      --border: #e2e8f0;
+      --accent: #2563eb;
+      --accent-soft: rgba(37, 99, 235, 0.1);
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #0b1120;
+        --surface: #111827;
+        --text: #f1f5f9;
+        --muted: #94a3b8;
+        --border: #1e293b;
+        --accent: #60a5fa;
+        --accent-soft: rgba(96, 165, 250, 0.14);
+      }
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.65;
+    }
+    .container {
+      max-width: 820px;
+      margin: 0 auto;
+      padding: 32px 20px 64px;
+    }
+    header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      flex-wrap: wrap;
+      margin-bottom: 24px;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      text-decoration: none;
+      color: var(--text);
+    }
+    .brand img {
+      width: 40px;
+      height: 40px;
+      border-radius: 10px;
+    }
+    .brand strong {
+      font-size: 1.25rem;
+      display: block;
+    }
+    .brand span {
+      font-size: 0.85rem;
+      color: var(--muted);
+    }
+    .nav-links {
+      display: flex;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+    .nav-links a {
+      color: var(--accent);
+      text-decoration: none;
+      font-size: 0.9rem;
+      font-weight: 500;
+      padding: 6px 12px;
+      border-radius: 8px;
+      background: var(--accent-soft);
+    }
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 32px 28px;
+    }
+    h1 {
+      margin: 0 0 6px;
+      font-size: 1.75rem;
+    }
+    .updated {
+      color: var(--muted);
+      font-size: 0.9rem;
+      margin: 0 0 24px;
+    }
+    h2 {
+      margin: 28px 0 10px;
+      font-size: 1.15rem;
+      color: var(--accent);
+    }
+    p, li {
+      color: var(--text);
+      font-size: 0.97rem;
+    }
+    ul {
+      padding-left: 20px;
+    }
+    li {
+      margin-bottom: 6px;
+    }
+    a {
+      color: var(--accent);
+    }
+    footer {
+      text-align: center;
+      margin-top: 28px;
+      font-size: 0.85rem;
+      color: var(--muted);
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <a class="brand" href="/">
+        <img src="favicon.png?v=2" alt="ContaCerta">
+        <div>
+          <strong>ContaCerta</strong>
+          <span>Finanças pessoais e contas em grupo</span>
+        </div>
+      </a>
+      <nav class="nav-links">
+        <a href="/terms.html">Termos de Uso</a>
+        <a href="/">Abrir aplicativo</a>
+      </nav>
+    </header>
+
+    <main class="card">
+      <h1>Política de Privacidade</h1>
+      <p class="updated">Última atualização: dezembro de 2026</p>
+
+      <p>
+        Esta Política de Privacidade descreve como o aplicativo <strong>ContaCerta</strong>
+        (disponível em <a href="https://contacerta.integrasistemas.tec.br">contacerta.integrasistemas.tec.br</a>
+        e no aplicativo Android) coleta, utiliza, protege e armazena os dados dos seus usuários,
+        em conformidade com a Lei Geral de Proteção de Dados Pessoais (LGPD — Lei nº 13.709/2018).
+      </p>
+
+      <h2>1. Dados coletados</h2>
+      <ul>
+        <li><strong>Dados de conta:</strong> nome, endereço de e-mail e identificador único (UID) fornecidos no cadastro por e-mail/senha ou via Login com Google (Firebase Authentication).</li>
+        <li><strong>Dados financeiros inseridos por você:</strong> despesas pessoais, gastos fixos, entradas extras, formas de pagamento, categorias, salários, quitações mensais e despesas compartilhadas em grupos.</li>
+        <li><strong>Comprovantes (recibos):</strong> imagens ou PDFs anexados opcionalmente às despesas.</li>
+        <li><strong>Localização (opcional):</strong> coordenadas e endereço da compra apenas quando você escolhe registrar ou buscar o local da despesa (utilizando GPS do dispositivo e OpenStreetMap/Nominatim).</li>
+      </ul>
+
+      <h2>2. Proteção por Criptografia (Cofre)</h2>
+      <p>
+        Os seus registros financeiros pessoais e novos comprovantes anexados são criptografados no
+        próprio dispositivo com <strong>AES-256-GCM</strong> antes de serem sincronizados na nuvem.
+        A chave do seu Cofre permanece sob seu controle (armazenada localmente no dispositivo, no seu
+        Google Drive privado ou protegida pela sua senha/código de recuperação). Grupos também podem
+        utilizar criptografia ponta a ponta com chave compartilhada apenas entre os participantes.
+      </p>
+
+      <h2>3. Uso da API do Google Drive</h2>
+      <p>
+        Quando você opta por ativar o backup ou o desbloqueio automático pelo Google Drive, o
+        ContaCerta solicita acesso exclusivamente ao escopo restrito
+        <code>https://www.googleapis.com/auth/drive.appdata</code>.
+      </p>
+      <ul>
+        <li>O aplicativo acessa <strong>apenas a sua própria pasta oculta de dados do aplicativo (appDataFolder)</strong> para salvar backups pessoais e a chave do seu Cofre.</li>
+        <li>O ContaCerta <strong>não lê, lista, modifica ou exclui</strong> nenhum outro arquivo, foto ou pasta do seu Google Drive.</li>
+        <li>O uso e a transferência de informações recebidas das APIs do Google seguem integralmente a
+          <a href="https://developers.google.com/terms/api-services-user-data-policy" target="_blank" rel="noopener noreferrer">Política de Dados do Usuário dos Serviços de API do Google</a>,
+          incluindo os requisitos de Uso Limitado (<em>Limited Use</em>).</li>
+      </ul>
+
+      <h2>4. Compartilhamento e infraestrutura</h2>
+      <p>
+        Nós <strong>não vendemos, alugamos ou compartilhamos</strong> seus dados pessoais com terceiros
+        para fins publicitários. Os dados são processados exclusivamente pela infraestrutura necessária
+        ao funcionamento do serviço (Firebase Authentication, Cloud Firestore e armazenamento de recibos),
+        e em grupos compartilhados apenas os membros convidados por você têm acesso às despesas daquele grupo.
+      </p>
+
+      <h2>5. Seus direitos e exclusão de dados</h2>
+      <p>
+        Você pode consultar, editar, exportar (via backup) ou excluir suas despesas e sua conta a
+        qualquer momento diretamente nas configurações do aplicativo. Ao excluir sua conta, seus dados
+        pessoais armazenados em nossos servidores são removidos de forma permanente.
+      </p>
+
+      <h2>6. Contato</h2>
+      <p>
+        Em caso de dúvidas sobre esta Política de Privacidade ou solicitações relacionadas aos seus dados,
+        entre em contato pelo e-mail:
+        <a href="mailto:emmanuelcdasilva@gmail.com">emmanuelcdasilva@gmail.com</a>.
+      </p>
+    </main>
+
+    <footer>
+      © 2026 ContaCerta · Todos os direitos reservados
+    </footer>
+  </div>
+</body>
+</html>

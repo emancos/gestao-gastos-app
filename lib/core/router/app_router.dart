@@ -14,6 +14,7 @@ import '../../features/expenses/presentation/expense_form_screen.dart';
 import '../../features/expenses/presentation/receipt_viewer_screen.dart';
 import '../../features/finance/presentation/extra_incomes_screen.dart';
 import '../../features/finance/presentation/fixed_expenses_screen.dart';
+import '../../features/legal/presentation/legal_document_screen.dart';
 import '../../features/settings/presentation/about_screen.dart';
 import '../../features/settings/presentation/expense_categories_screen.dart';
 import '../../features/settings/presentation/google_drive_backup_screen.dart';
@@ -40,7 +41,13 @@ final appRouterProvider = Provider<GoRouter>((ref) {
       final isAuthRoute =
           state.matchedLocation == '/login' ||
           state.matchedLocation == '/register';
+      final isPublicRoute =
+          state.matchedLocation == '/privacy' ||
+          state.matchedLocation == '/terms';
 
+      if (isPublicRoute) {
+        return null;
+      }
       if (!isLoggedIn && !isAuthRoute) {
         return '/login';
       }
@@ -59,6 +66,16 @@ final appRouterProvider = Provider<GoRouter>((ref) {
         path: '/register',
         parentNavigatorKey: _rootNavigatorKey,
         builder: (context, state) => const RegisterScreen(),
+      ),
+      GoRoute(
+        path: '/privacy',
+        parentNavigatorKey: _rootNavigatorKey,
+        builder: (context, state) => const PrivacyPolicyScreen(),
+      ),
+      GoRoute(
+        path: '/terms',
+        parentNavigatorKey: _rootNavigatorKey,
+        builder: (context, state) => const TermsOfServiceScreen(),
       ),
       ShellRoute(
         navigatorKey: _shellNavigatorKey,
