@@ -65,7 +65,7 @@ jobs:
 
       - name: Build Flutter Web (release)
         run: |
-          flutter build web --release
+          flutter build web --release --pwa-strategy=none
           rm -rf deploy/web/dist
           cp -r build/web deploy/web/dist
 
