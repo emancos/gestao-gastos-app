@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:gestao_contas_app/core/security/group_vault_service.dart';
 import 'package:gestao_contas_app/core/security/personal_vault_service.dart';
 import 'package:gestao_contas_app/core/security/vault_firestore_codec.dart';
+import 'package:gestao_contas_app/features/security/presentation/vault_gate.dart';
 
 void main() {
   group('PersonalVaultCrypto', () {
@@ -198,6 +199,56 @@ void main() {
       final parsed = GroupVaultService.parseInviteInput('a7k9p2');
       expect(parsed.inviteCode, 'A7K9P2');
       expect(parsed.groupKey, isNull);
+    });
+  });
+
+  group('decideVaultGateMode', () {
+    test('retorna unlocked quando há DEK local válida', () {
+      expect(
+        decideVaultGateMode(
+          serverReadFailed: false,
+          hasVaultMetadata: true,
+          hasAnyEncryptedData: true,
+          hasValidLocalDek: true,
+        ),
+        VaultGateMode.unlocked,
+      );
+    });
+
+    test('força needsUnlock quando já existem dados cifrados mesmo sem vault metadata', () {
+      expect(
+        decideVaultGateMode(
+          serverReadFailed: false,
+          hasVaultMetadata: false,
+          hasAnyEncryptedData: true,
+          hasValidLocalDek: false,
+        ),
+        VaultGateMode.needsUnlock,
+      );
+    });
+
+    test('NUNCA entra em needsSetup quando falha a leitura do servidor', () {
+      expect(
+        decideVaultGateMode(
+          serverReadFailed: true,
+          hasVaultMetadata: false,
+          hasAnyEncryptedData: false,
+          hasValidLocalDek: false,
+        ),
+        VaultGateMode.error,
+      );
+    });
+
+    test('só entra em needsSetup quando servidor confirmou zero dados cifrados e sem cofre', () {
+      expect(
+        decideVaultGateMode(
+          serverReadFailed: false,
+          hasVaultMetadata: false,
+          hasAnyEncryptedData: false,
+          hasValidLocalDek: false,
+        ),
+        VaultGateMode.needsSetup,
+      );
     });
   });
 }

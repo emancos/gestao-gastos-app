@@ -28,7 +28,30 @@ class VaultGate extends ConsumerStatefulWidget {
   ConsumerState<VaultGate> createState() => _VaultGateState();
 }
 
-enum _VaultGateMode { loading, needsSetup, needsUnlock, unlocked }
+enum VaultGateMode { loading, error, needsSetup, needsUnlock, unlocked }
+
+/// Regra pura e testável de decisão do estado inicial do [VaultGate].
+///
+/// Garante invariante Zero-Knowledge:
+/// - Se já existe DEK local válida -> [VaultGateMode.unlocked].
+/// - Se `vault.enabled` OU existe qualquer registro cifrado (`encVersion == 1`
+///   ou `encryptedSalary`) -> [VaultGateMode.needsUnlock] (NUNCA `needsSetup`).
+/// - Se a leitura no servidor falhou -> [VaultGateMode.error] (NUNCA `needsSetup`).
+/// - Apenas quando o servidor confirmou ausência de cofre E zero dados cifrados
+///   -> [VaultGateMode.needsSetup].
+VaultGateMode decideVaultGateMode({
+  required bool serverReadFailed,
+  required bool hasVaultMetadata,
+  required bool hasAnyEncryptedData,
+  required bool hasValidLocalDek,
+}) {
+  if (hasValidLocalDek) return VaultGateMode.unlocked;
+  if (hasVaultMetadata || hasAnyEncryptedData) {
+    return VaultGateMode.needsUnlock;
+  }
+  if (serverReadFailed) return VaultGateMode.error;
+  return VaultGateMode.needsSetup;
+}
 
 class _VaultGateState extends ConsumerState<VaultGate> {
   final _localStore = VaultLocalKeyStore();
@@ -36,7 +59,7 @@ class _VaultGateState extends ConsumerState<VaultGate> {
   final _migrationService = VaultMigrationService();
   final _groupVaultService = GroupVaultService();
 
-  _VaultGateMode _mode = _VaultGateMode.loading;
+  VaultGateMode _mode = VaultGateMode.loading;
   VaultMetadata _metadata = const VaultMetadata(enabled: false);
   String? _checkedUid;
   String? _errorMessage;
@@ -45,6 +68,30 @@ class _VaultGateState extends ConsumerState<VaultGate> {
   void initState() {
     super.initState();
     _bootstrap();
+  }
+
+  Future<bool> _hasAnyEncryptedPersonalData(
+    String uid,
+    Map<String, dynamic>? userData,
+  ) async {
+    if (userData?['encryptedSalary'] is Map) return true;
+
+    final userRef = FirebaseFirestore.instance.collection('users').doc(uid);
+    const collections = [
+      'expenses',
+      'fixed_expenses',
+      'extra_incomes',
+      'payment_methods',
+    ];
+    for (final col in collections) {
+      final snap = await userRef
+          .collection(col)
+          .where('encVersion', isEqualTo: 1)
+          .limit(1)
+          .get(const GetOptions(source: Source.server));
+      if (snap.docs.isNotEmpty) return true;
+    }
+    return false;
   }
 
   Future<void> _bootstrap() async {
@@ -58,71 +105,99 @@ class _VaultGateState extends ConsumerState<VaultGate> {
       if (mounted) {
         setState(() {
           _checkedUid = user.uid;
-          _mode = _VaultGateMode.unlocked;
+          _mode = VaultGateMode.unlocked;
         });
       }
       return;
     }
 
     setState(() {
-      _mode = _VaultGateMode.loading;
+      _mode = VaultGateMode.loading;
       _errorMessage = null;
       _checkedUid = user.uid;
     });
 
     try {
+      // Garante token propagado antes da 1ª consulta no servidor (evita race no cold start)
+      await user.getIdToken();
+
       final userRef = FirebaseFirestore.instance
           .collection('users')
           .doc(user.uid);
-      DocumentSnapshot<Map<String, dynamic>> userSnap;
+      DocumentSnapshot<Map<String, dynamic>>? userSnap;
+      var serverReadFailed = false;
+
       try {
-        // Prioriza o servidor para nunca ler um `vault` desatualizado do cache do navegador
         userSnap = await userRef.get(const GetOptions(source: Source.server));
-      } catch (_) {
-        userSnap = await userRef.get();
+      } catch (e) {
+        serverReadFailed = true;
+        _errorMessage =
+            'Não foi possível conectar ao servidor para verificar seu cofre. Verifique sua conexão e tente novamente.';
+        try {
+          userSnap = await userRef.get(const GetOptions(source: Source.cache));
+        } catch (_) {
+          userSnap = null;
+        }
       }
+
+      final userData = userSnap?.data();
+      final rawVault = userData?['vault'];
       final vaultMeta = VaultMetadata.fromMap(
-        (userSnap.data()?['vault'] as Map?)?.cast<String, dynamic>(),
+        rawVault is Map ? Map<String, dynamic>.from(rawVault) : null,
       );
 
-      if (!vaultMeta.enabled || vaultMeta.keyCheck == null) {
-        if (!mounted) return;
-        setState(() {
-          _metadata = vaultMeta;
-          _mode = _VaultGateMode.needsSetup;
-        });
-        return;
+      final hasVaultMeta = vaultMeta.enabled && vaultMeta.keyCheck != null;
+      var hasEncryptedData = false;
+
+      if (!hasVaultMeta && !serverReadFailed) {
+        try {
+          hasEncryptedData = await _hasAnyEncryptedPersonalData(
+            user.uid,
+            userData,
+          );
+        } catch (_) {
+          serverReadFailed = true;
+          _errorMessage =
+              'Não foi possível verificar seus registros no servidor. Tente novamente.';
+        }
       }
 
       // Tenta desbloquear automaticamente com a chave salva no dispositivo
-      final localDek = await _localStore.readDek(user.uid);
-      if (localDek != null) {
-        final ok = await PersonalVaultCrypto.verifyKeyCheck(
-          vaultMeta.keyCheck!,
-          localDek,
-        );
-        if (ok) {
-          PersonalVaultSession.instance.unlock(user.uid, localDek);
-          await _groupVaultService.loadAllUserGroupKeys(uid: user.uid);
-          if (!mounted) return;
-          setState(() {
-            _metadata = vaultMeta;
-            _mode = _VaultGateMode.unlocked;
-          });
-          return;
+      var hasValidLocalDek = false;
+      if (hasVaultMeta || hasEncryptedData) {
+        final localDek = await _localStore.readDek(user.uid);
+        if (localDek != null) {
+          final ok = vaultMeta.keyCheck != null
+              ? await PersonalVaultCrypto.verifyKeyCheck(
+                  vaultMeta.keyCheck!,
+                  localDek,
+                )
+              : true;
+          if (ok) {
+            PersonalVaultSession.instance.unlock(user.uid, localDek);
+            await _groupVaultService.loadAllUserGroupKeys(uid: user.uid);
+            hasValidLocalDek = true;
+          }
         }
       }
+
+      final nextMode = decideVaultGateMode(
+        serverReadFailed: serverReadFailed,
+        hasVaultMetadata: hasVaultMeta,
+        hasAnyEncryptedData: hasEncryptedData,
+        hasValidLocalDek: hasValidLocalDek,
+      );
 
       if (!mounted) return;
       setState(() {
         _metadata = vaultMeta;
-        _mode = _VaultGateMode.needsUnlock;
+        _mode = nextMode;
       });
     } catch (e) {
       if (!mounted) return;
       setState(() {
         _errorMessage = 'Não foi possível verificar o cofre de criptografia: $e';
-        _mode = _VaultGateMode.needsUnlock;
+        _mode = VaultGateMode.error;
       });
     }
   }
@@ -135,8 +210,8 @@ class _VaultGateState extends ConsumerState<VaultGate> {
     }
 
     return switch (_mode) {
-      _VaultGateMode.unlocked => widget.child,
-      _VaultGateMode.loading => const Scaffold(
+      VaultGateMode.unlocked => widget.child,
+      VaultGateMode.loading => const Scaffold(
         body: Center(
           child: Column(
             mainAxisSize: MainAxisSize.min,
@@ -148,24 +223,75 @@ class _VaultGateState extends ConsumerState<VaultGate> {
           ),
         ),
       ),
-      _VaultGateMode.needsSetup => _VaultSetupScreen(
+      VaultGateMode.error => Scaffold(
+        appBar: AppBar(
+          title: const Text('Cofre'),
+          automaticallyImplyLeading: false,
+          actions: [
+            TextButton.icon(
+              onPressed: () async {
+                PersonalVaultSession.instance.lock();
+                await FirebaseAuth.instance.signOut();
+              },
+              icon: const Icon(Icons.logout_rounded, size: 18),
+              label: const Text('Sair'),
+            ),
+          ],
+        ),
+        body: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 440),
+            child: Padding(
+              padding: const EdgeInsets.all(24),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(
+                    Icons.cloud_off_rounded,
+                    size: 56,
+                    color: Theme.of(context).colorScheme.error,
+                  ),
+                  const SizedBox(height: 14),
+                  Text(
+                    _errorMessage ??
+                        'Não foi possível verificar o estado do seu cofre no servidor.',
+                    textAlign: TextAlign.center,
+                  ),
+                  const SizedBox(height: 18),
+                  FilledButton.icon(
+                    onPressed: _bootstrap,
+                    icon: const Icon(Icons.refresh_rounded),
+                    label: const Text('Tentar novamente'),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+      VaultGateMode.needsSetup => _VaultSetupScreen(
         localStore: _localStore,
         driveKeyService: _driveKeyService,
         migrationService: _migrationService,
         onCompleted: () {
           if (mounted) {
-            setState(() => _mode = _VaultGateMode.unlocked);
+            setState(() => _mode = VaultGateMode.unlocked);
+          }
+        },
+        onSwitchToUnlock: () {
+          if (mounted) {
+            setState(() => _mode = VaultGateMode.needsUnlock);
           }
         },
       ),
-      _VaultGateMode.needsUnlock => _VaultUnlockScreen(
+      VaultGateMode.needsUnlock => _VaultUnlockScreen(
         metadata: _metadata,
         initialError: _errorMessage,
         localStore: _localStore,
         driveKeyService: _driveKeyService,
         onUnlocked: () {
           if (mounted) {
-            setState(() => _mode = _VaultGateMode.unlocked);
+            setState(() => _mode = VaultGateMode.unlocked);
           }
         },
         onRetryBootstrap: _bootstrap,
@@ -184,12 +310,14 @@ class _VaultSetupScreen extends StatefulWidget {
     required this.driveKeyService,
     required this.migrationService,
     required this.onCompleted,
+    required this.onSwitchToUnlock,
   });
 
   final VaultLocalKeyStore localStore;
   final VaultDriveKeyService driveKeyService;
   final VaultMigrationService migrationService;
   final VoidCallback onCompleted;
+  final VoidCallback onSwitchToUnlock;
 
   @override
   State<_VaultSetupScreen> createState() => _VaultSetupScreenState();
@@ -260,13 +388,11 @@ class _VaultSetupScreenState extends State<_VaultSetupScreen> {
           () => _progressStage =
               'Verificando se já existe chave no seu Google Drive...',
         );
-        try {
-          existingDriveDek = await widget.driveKeyService.fetchDekFromDrive(
-            uid: user.uid,
-          );
-        } catch (_) {
-          // Segue para gerar/salvar se ainda não houver arquivo no Drive
-        }
+        // Não engole erros: se falhar ao acessar o Drive, aborta para nunca
+        // gerar uma chave nova por cima de uma chave existente.
+        existingDriveDek = await widget.driveKeyService.fetchDekFromDrive(
+          uid: user.uid,
+        );
       }
 
       final dek = existingDriveDek ?? PersonalVaultCrypto.generateDek();
@@ -347,7 +473,7 @@ class _VaultSetupScreenState extends State<_VaultSetupScreen> {
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Criptografia Zero-Knowledge'),
+        title: const Text('Cofre'),
         automaticallyImplyLeading: false,
         actions: [
           TextButton.icon(
@@ -630,6 +756,19 @@ class _VaultSetupScreenState extends State<_VaultSetupScreen> {
                     style: TextStyle(fontWeight: FontWeight.w800),
                   ),
                 ),
+                const SizedBox(height: 10),
+                OutlinedButton.icon(
+                  onPressed: _isBusy ? null : widget.onSwitchToUnlock,
+                  style: OutlinedButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(vertical: 12),
+                  ),
+                  icon: const Icon(Icons.vpn_key_outlined, size: 18),
+                  label: const Text(
+                    'Já tenho chave em outro dispositivo',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
               ],
             ],
           ),
@@ -704,6 +843,16 @@ class _VaultUnlockScreenState extends State<_VaultUnlockScreen> {
     await widget.localStore.saveDek(user.uid, dek);
     PersonalVaultSession.instance.unlock(user.uid, dek);
     await GroupVaultService().loadAllUserGroupKeys(uid: user.uid);
+
+    // Se o metadado `vault` estava ausente/incompleto no servidor, restaura-o agora
+    if (!widget.metadata.enabled || widget.metadata.keyCheck == null) {
+      final keyCheck = await PersonalVaultCrypto.createKeyCheck(dek);
+      await FirebaseFirestore.instance.collection('users').doc(user.uid).set({
+        'vault': {'enabled': true, 'keyCheck': keyCheck},
+        'updatedAt': FieldValue.serverTimestamp(),
+      }, SetOptions(merge: true));
+    }
+
     widget.onUnlocked();
   }
 
@@ -839,20 +988,18 @@ class _VaultUnlockScreenState extends State<_VaultUnlockScreen> {
                 const SizedBox(height: 12),
               ],
 
-              if (widget.metadata.hasDriveBackup) ...[
-                FilledButton.icon(
-                  onPressed: _isBusy ? null : _unlockWithDrive,
-                  style: FilledButton.styleFrom(
-                    padding: const EdgeInsets.symmetric(vertical: 14),
-                  ),
-                  icon: const Icon(Icons.cloud_done_outlined),
-                  label: const Text(
-                    'Desbloquear com Google Drive',
-                    style: TextStyle(fontWeight: FontWeight.w800),
-                  ),
+              FilledButton.icon(
+                onPressed: _isBusy ? null : _unlockWithDrive,
+                style: FilledButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(vertical: 14),
                 ),
-                const SizedBox(height: 14),
-              ],
+                icon: const Icon(Icons.cloud_done_outlined),
+                label: const Text(
+                  'Desbloquear com Google Drive',
+                  style: TextStyle(fontWeight: FontWeight.w800),
+                ),
+              ),
+              const SizedBox(height: 14),
 
               if (widget.metadata.hasPassword) ...[
                 Card(
@@ -1081,7 +1228,7 @@ class _VaultSettingsScreenState extends State<VaultSettingsScreen> {
     return Scaffold(
       appBar: isWebDesktopLayout(context)
           ? null
-          : AppBar(title: const Text('Criptografia Zero-Knowledge')),
+          : AppBar(title: const Text('Cofre')),
       body: Center(
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 680),

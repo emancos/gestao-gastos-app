@@ -43,10 +43,16 @@ class VaultMetadata {
   factory VaultMetadata.fromMap(Map<String, dynamic>? map) {
     if (map == null) return const VaultMetadata(enabled: false);
     final migrated = map['migratedAt'];
+    final rawKeyCheck = map['keyCheck'];
+    final rawWrappedDek = map['wrappedDek'];
     return VaultMetadata(
       enabled: map['enabled'] == true,
-      keyCheck: (map['keyCheck'] as Map?)?.cast<String, dynamic>(),
-      wrappedDek: (map['wrappedDek'] as Map?)?.cast<String, dynamic>(),
+      keyCheck: rawKeyCheck is Map
+          ? Map<String, dynamic>.from(rawKeyCheck)
+          : null,
+      wrappedDek: rawWrappedDek is Map
+          ? Map<String, dynamic>.from(rawWrappedDek)
+          : null,
       hasDriveBackup: map['hasDriveBackup'] == true,
       migratedAt: migrated is Timestamp ? migrated.toDate() : null,
       version: (map['version'] as num?)?.toInt() ?? 1,
