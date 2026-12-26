@@ -3,6 +3,8 @@ import 'dart:async';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:uuid/uuid.dart';
 
+import '../../../core/security/personal_vault_service.dart';
+import '../../../core/security/vault_firestore_codec.dart';
 import '../domain/payment_method.dart';
 
 class PaymentMethodRepository {
@@ -27,28 +29,41 @@ class PaymentMethodRepository {
   }
 
   Stream<List<PaymentMethod>> watchAll(String userId) {
-    return _personalCollection(userId)
-        .orderBy('name')
-        .snapshots()
-        .map(
-          (snapshot) => snapshot.docs
-              .map(PaymentMethod.fromFirestore)
-              .toList(growable: false),
+    return _personalCollection(userId).snapshots().asyncMap((snapshot) async {
+      final list = <PaymentMethod>[];
+      for (final doc in snapshot.docs) {
+        final unpacked = await VaultFirestoreCodec.unpack(
+          uid: userId,
+          rawData: doc.data(),
         );
+        list.add(PaymentMethod.fromMap(doc.id, unpacked));
+      }
+      list.sort(
+        (a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()),
+      );
+      return list;
+    });
   }
 
   Stream<List<PaymentMethod>> watchGroupAll(String groupId) {
-    return _groupCollection(groupId)
-        .orderBy('name')
-        .snapshots()
-        .map(
-          (snapshot) => snapshot.docs
-              .map(
-                (doc) =>
-                    PaymentMethod.fromFirestore(doc, fallbackGroupId: groupId),
-              )
-              .toList(growable: false),
+    return _groupCollection(groupId).snapshots().asyncMap((snapshot) async {
+      final groupKey = PersonalVaultSession.instance.groupKeyFor(groupId);
+      final list = <PaymentMethod>[];
+      for (final doc in snapshot.docs) {
+        final unpacked = await VaultFirestoreCodec.unpack(
+          uid: groupId,
+          rawData: doc.data(),
+          explicitDek: groupKey,
         );
+        list.add(
+          PaymentMethod.fromMap(doc.id, unpacked, fallbackGroupId: groupId),
+        );
+      }
+      list.sort(
+        (a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()),
+      );
+      return list;
+    });
   }
 
   /// Cria ou atualiza uma forma de pagamento pessoal (Offline-First).
@@ -60,7 +75,14 @@ class PaymentMethodRepository {
     final id = isNew ? _uuid.v4() : method.id;
     final docRef = _personalCollection(userId).doc(id);
 
-    unawaited(docRef.set(method.toMap(isNew: isNew), SetOptions(merge: true)));
+    unawaited(() async {
+      final packed = await VaultFirestoreCodec.pack(
+        uid: userId,
+        fullData: method.toMap(isNew: isNew),
+        keepPlainKeys: VaultFirestoreCodec.paymentMethodPlainKeys,
+      );
+      await docRef.set(packed);
+    }());
 
     return id;
   }
@@ -83,11 +105,24 @@ class PaymentMethodRepository {
       ownerMemberName: method.ownerMemberName,
     );
 
-    unawaited(
-      _groupCollection(groupId)
-          .doc(id)
-          .set(normalized.toMap(isNew: isNew), SetOptions(merge: true)),
-    );
+    final groupKey = PersonalVaultSession.instance.groupKeyFor(groupId);
+    if (groupKey != null) {
+      unawaited(() async {
+        final packed = await VaultFirestoreCodec.pack(
+          uid: groupId,
+          fullData: normalized.toMap(isNew: isNew),
+          keepPlainKeys: VaultFirestoreCodec.paymentMethodPlainKeys,
+          explicitDek: groupKey,
+        );
+        await _groupCollection(groupId).doc(id).set(packed);
+      }());
+    } else {
+      unawaited(
+        _groupCollection(groupId)
+            .doc(id)
+            .set(normalized.toMap(isNew: isNew), SetOptions(merge: true)),
+      );
+    }
 
     return id;
   }

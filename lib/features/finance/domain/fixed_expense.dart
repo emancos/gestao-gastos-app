@@ -116,12 +116,18 @@ class FixedExpense {
   factory FixedExpense.fromFirestore(
     DocumentSnapshot<Map<String, dynamic>> doc,
   ) {
-    final data = doc.data() ?? {};
+    return FixedExpense.fromMap(
+      doc.id,
+      doc.data() ?? const <String, dynamic>{},
+    );
+  }
+
+  factory FixedExpense.fromMap(String id, Map<String, dynamic> data) {
     final rawStartDate = data['startDate'];
     final rawCreatedAt = data['createdAt'];
 
     return FixedExpense(
-      id: doc.id,
+      id: id,
       title: (data['title'] as String?) ?? 'Gasto fixo',
       amountInCents: (data['amountInCents'] as num?)?.toInt() ?? 0,
       dueDay: ((data['dueDay'] as num?)?.toInt() ?? 1).clamp(1, 31),

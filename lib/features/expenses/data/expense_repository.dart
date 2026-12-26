@@ -3,6 +3,8 @@ import 'dart:async';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:uuid/uuid.dart';
 
+import '../../../core/security/personal_vault_service.dart';
+import '../../../core/security/vault_firestore_codec.dart';
 import '../domain/expense.dart';
 import '../domain/expense_location.dart';
 
@@ -27,24 +29,38 @@ class ExpenseRepository {
     return _personalCollection(userId)
         .orderBy('date', descending: true)
         .snapshots()
-        .map(
-          (snapshot) => snapshot.docs
-              .map((doc) => Expense.fromFirestore(doc))
-              .toList(growable: false),
-        );
+        .asyncMap((snapshot) async {
+          final results = <Expense>[];
+          for (final doc in snapshot.docs) {
+            final unpacked = await VaultFirestoreCodec.unpack(
+              uid: userId,
+              rawData: doc.data(),
+            );
+            results.add(Expense.fromMap(doc.id, unpacked));
+          }
+          return results;
+        });
   }
 
   Stream<List<Expense>> watchGroupExpenses(String groupId) {
     return _groupCollection(groupId)
         .orderBy('date', descending: true)
         .snapshots()
-        .map(
-          (snapshot) => snapshot.docs
-              .map(
-                (doc) => Expense.fromFirestore(doc, fallbackGroupId: groupId),
-              )
-              .toList(growable: false),
-        );
+        .asyncMap((snapshot) async {
+          final groupKey = PersonalVaultSession.instance.groupKeyFor(groupId);
+          final results = <Expense>[];
+          for (final doc in snapshot.docs) {
+            final unpacked = await VaultFirestoreCodec.unpack(
+              uid: groupId,
+              rawData: doc.data(),
+              explicitDek: groupKey,
+            );
+            results.add(
+              Expense.fromMap(doc.id, unpacked, fallbackGroupId: groupId),
+            );
+          }
+          return results;
+        });
   }
 
   /// Salva uma despesa única de forma imediata (Offline-First).
@@ -54,11 +70,38 @@ class ExpenseRepository {
         ? _groupCollection(expense.groupId!)
         : _personalCollection(expense.ownerId);
 
-    unawaited(
-      collection
-          .doc(id)
-          .set(expense.toMap(isNew: isNew), SetOptions(merge: true)),
-    );
+    if (expense.groupId != null) {
+      final groupKey = PersonalVaultSession.instance.groupKeyFor(
+        expense.groupId!,
+      );
+      if (groupKey != null) {
+        unawaited(() async {
+          final packed = await VaultFirestoreCodec.pack(
+            uid: expense.ownerId,
+            fullData: expense.toMap(isNew: isNew),
+            keepPlainKeys: VaultFirestoreCodec.groupExpensePlainKeys,
+            explicitDek: groupKey,
+          );
+          await collection.doc(id).set(packed);
+        }());
+      } else {
+        unawaited(
+          collection
+              .doc(id)
+              .set(expense.toMap(isNew: isNew), SetOptions(merge: true)),
+        );
+      }
+      return id;
+    }
+
+    unawaited(() async {
+      final packed = await VaultFirestoreCodec.pack(
+        uid: expense.ownerId,
+        fullData: expense.toMap(isNew: isNew),
+        keepPlainKeys: VaultFirestoreCodec.expensePlainKeys,
+      );
+      await collection.doc(id).set(packed);
+    }());
 
     return id;
   }
@@ -67,20 +110,43 @@ class ExpenseRepository {
   void saveInstallmentExpenses({required List<Expense> expenses}) {
     if (expenses.isEmpty) return;
 
-    final batch = _firestore.batch();
-    for (final expense in expenses) {
-      final collection = expense.groupId != null
-          ? _groupCollection(expense.groupId!)
-          : _personalCollection(expense.ownerId);
+    unawaited(() async {
+      final batch = _firestore.batch();
+      for (final expense in expenses) {
+        final collection = expense.groupId != null
+            ? _groupCollection(expense.groupId!)
+            : _personalCollection(expense.ownerId);
 
-      batch.set(
-        collection.doc(expense.id),
-        expense.toMap(isNew: true),
-        SetOptions(merge: true),
-      );
-    }
-
-    unawaited(batch.commit());
+        if (expense.groupId != null) {
+          final groupKey = PersonalVaultSession.instance.groupKeyFor(
+            expense.groupId!,
+          );
+          if (groupKey != null) {
+            final packed = await VaultFirestoreCodec.pack(
+              uid: expense.ownerId,
+              fullData: expense.toMap(isNew: true),
+              keepPlainKeys: VaultFirestoreCodec.groupExpensePlainKeys,
+              explicitDek: groupKey,
+            );
+            batch.set(collection.doc(expense.id), packed);
+          } else {
+            batch.set(
+              collection.doc(expense.id),
+              expense.toMap(isNew: true),
+              SetOptions(merge: true),
+            );
+          }
+        } else {
+          final packed = await VaultFirestoreCodec.pack(
+            uid: expense.ownerId,
+            fullData: expense.toMap(isNew: true),
+            keepPlainKeys: VaultFirestoreCodec.expensePlainKeys,
+          );
+          batch.set(collection.doc(expense.id), packed);
+        }
+      }
+      await batch.commit();
+    }());
   }
 
   /// Atualiza em lote todas as parcelas de uma compra (Offline-First),
@@ -88,20 +154,43 @@ class ExpenseRepository {
   void updateExpensesBatch({required List<Expense> expenses}) {
     if (expenses.isEmpty) return;
 
-    final batch = _firestore.batch();
-    for (final expense in expenses) {
-      final collection = expense.groupId != null
-          ? _groupCollection(expense.groupId!)
-          : _personalCollection(expense.ownerId);
+    unawaited(() async {
+      final batch = _firestore.batch();
+      for (final expense in expenses) {
+        final collection = expense.groupId != null
+            ? _groupCollection(expense.groupId!)
+            : _personalCollection(expense.ownerId);
 
-      batch.set(
-        collection.doc(expense.id),
-        expense.toMap(isNew: false),
-        SetOptions(merge: true),
-      );
-    }
-
-    unawaited(batch.commit());
+        if (expense.groupId != null) {
+          final groupKey = PersonalVaultSession.instance.groupKeyFor(
+            expense.groupId!,
+          );
+          if (groupKey != null) {
+            final packed = await VaultFirestoreCodec.pack(
+              uid: expense.ownerId,
+              fullData: expense.toMap(isNew: false),
+              keepPlainKeys: VaultFirestoreCodec.groupExpensePlainKeys,
+              explicitDek: groupKey,
+            );
+            batch.set(collection.doc(expense.id), packed);
+          } else {
+            batch.set(
+              collection.doc(expense.id),
+              expense.toMap(isNew: false),
+              SetOptions(merge: true),
+            );
+          }
+        } else {
+          final packed = await VaultFirestoreCodec.pack(
+            uid: expense.ownerId,
+            fullData: expense.toMap(isNew: false),
+            keepPlainKeys: VaultFirestoreCodec.expensePlainKeys,
+          );
+          batch.set(collection.doc(expense.id), packed);
+        }
+      }
+      await batch.commit();
+    }());
   }
 
   void updateReceiptStatus({
@@ -128,16 +217,34 @@ class ExpenseRepository {
     required ExpenseLocation location,
     String? groupId,
   }) {
-    final collection = groupId != null
-        ? _groupCollection(groupId)
-        : _personalCollection(ownerId);
+    if (groupId != null) {
+      unawaited(
+        _groupCollection(groupId).doc(expenseId).set({
+          'location': location.toMap(),
+          'updatedAt': FieldValue.serverTimestamp(),
+        }, SetOptions(merge: true)),
+      );
+      return;
+    }
 
-    unawaited(
-      collection.doc(expenseId).set({
-        'location': location.toMap(),
-        'updatedAt': FieldValue.serverTimestamp(),
-      }, SetOptions(merge: true)),
-    );
+    unawaited(() async {
+      final docRef = _personalCollection(ownerId).doc(expenseId);
+      final snap = await docRef.get();
+      final raw = snap.data();
+      if (raw == null) return;
+      final unpacked = await VaultFirestoreCodec.unpack(
+        uid: ownerId,
+        rawData: raw,
+      );
+      unpacked['location'] = location.toMap();
+      unpacked['updatedAt'] = FieldValue.serverTimestamp();
+      final packed = await VaultFirestoreCodec.pack(
+        uid: ownerId,
+        fullData: unpacked,
+        keepPlainKeys: VaultFirestoreCodec.expensePlainKeys,
+      );
+      await docRef.set(packed);
+    }());
   }
 
   /// Alterna o status de quitação (Pago / Em aberto) de uma despesa (Offline-First).

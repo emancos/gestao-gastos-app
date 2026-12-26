@@ -6,6 +6,8 @@ import 'package:flutter/foundation.dart' show Uint8List, kIsWeb;
 import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
 
+import '../security/personal_vault_service.dart';
+
 class OciGatewayException implements Exception {
   const OciGatewayException(this.message, {this.statusCode});
 
@@ -146,8 +148,22 @@ class OciGatewayService {
     }
   }
 
+  Uint8List? _resolveDekForStorageKey(String storageKey) {
+    if (storageKey.startsWith('users/')) {
+      return PersonalVaultSession.instance.activeDek;
+    }
+    if (storageKey.startsWith('groups/')) {
+      final parts = storageKey.split('/');
+      if (parts.length >= 2 && parts[1].isNotEmpty) {
+        return PersonalVaultSession.instance.groupKeyFor(parts[1]);
+      }
+    }
+    return null;
+  }
+
   /// Faz upload single-part (PUT) de bytes em memória para o Micro-Gateway -> OCI.
-  /// Usado tanto pelo upload de arquivo quanto diretamente na versão Web.
+  /// Para anexos pessoais (`users/...`) ou de grupos criptografados (`groups/...`),
+  /// cifra os bytes com AES-256-GCM antes do envio (Zero-Knowledge no bucket OCI).
   Future<void> uploadBytes({
     required String storageKey,
     required Uint8List bytes,
@@ -155,6 +171,12 @@ class OciGatewayService {
   }) async {
     final baseUrl = await _getGatewayBaseUrl();
     final uri = _buildFileUri(baseUrl, storageKey);
+
+    var payload = bytes;
+    final dek = _resolveDekForStorageKey(storageKey);
+    if (dek != null) {
+      payload = await PersonalVaultCrypto.encryptBytes(bytes, dek);
+    }
 
     Future<http.Response> send(String token) {
       return _httpClient
@@ -164,7 +186,7 @@ class OciGatewayService {
               'Authorization': 'Bearer $token',
               'Content-Type': mimeType,
             },
-            body: bytes,
+            body: payload,
           )
           .timeout(const Duration(seconds: 45));
     }
@@ -238,7 +260,12 @@ class OciGatewayService {
       );
     }
 
-    return response.bodyBytes;
+    var bytes = response.bodyBytes;
+    final dek = _resolveDekForStorageKey(storageKey);
+    if (dek != null && PersonalVaultCrypto.isEncryptedBytes(bytes)) {
+      bytes = await PersonalVaultCrypto.decryptBytes(bytes, dek);
+    }
+    return bytes;
   }
 
   /// Retorna o arquivo do disco local, do cache permanente ou baixa 1x do Gateway (GET).
@@ -297,7 +324,12 @@ class OciGatewayService {
       );
     }
 
-    await cacheFile.writeAsBytes(response.bodyBytes, flush: true);
+    var bodyBytes = response.bodyBytes;
+    final dek = _resolveDekForStorageKey(storageKey);
+    if (dek != null && PersonalVaultCrypto.isEncryptedBytes(bodyBytes)) {
+      bodyBytes = await PersonalVaultCrypto.decryptBytes(bodyBytes, dek);
+    }
+    await cacheFile.writeAsBytes(bodyBytes, flush: true);
     return cacheFile;
   }
 

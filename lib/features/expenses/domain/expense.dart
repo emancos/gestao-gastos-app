@@ -231,7 +231,18 @@ class Expense {
     DocumentSnapshot<Map<String, dynamic>> doc, {
     String? fallbackGroupId,
   }) {
-    final data = doc.data() ?? {};
+    return Expense.fromMap(
+      doc.id,
+      doc.data() ?? const <String, dynamic>{},
+      fallbackGroupId: fallbackGroupId,
+    );
+  }
+
+  factory Expense.fromMap(
+    String id,
+    Map<String, dynamic> data, {
+    String? fallbackGroupId,
+  }) {
     final rawDate = data['date'];
     final rawPurchaseDate = data['purchaseDate'];
     final rawCreatedAt = data['createdAt'];
@@ -247,7 +258,7 @@ class Expense {
     }
 
     return Expense(
-      id: doc.id,
+      id: id,
       groupId: (data['groupId'] as String?) ?? fallbackGroupId,
       ownerId: (data['ownerId'] as String?) ?? '',
       title: (data['title'] as String?) ?? 'Sem título',

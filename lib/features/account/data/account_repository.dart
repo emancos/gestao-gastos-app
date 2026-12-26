@@ -9,6 +9,7 @@ import 'package:google_sign_in/google_sign_in.dart';
 import 'package:path_provider/path_provider.dart';
 
 import '../../../core/storage/oci_gateway_service.dart';
+import '../../../core/security/vault_firestore_codec.dart';
 import '../../../core/utils/csv_export.dart';
 import '../../expenses/domain/expense.dart';
 import '../../finance/domain/extra_income.dart';
@@ -152,12 +153,34 @@ class AccountRepository {
     final fixedDocs = await userDoc.collection('fixed_expenses').get();
     final extraDocs = await userDoc.collection('extra_incomes').get();
 
-    final expenses =
-        expenseDocs.docs.map((d) => Expense.fromFirestore(d)).toList()
-          ..sort((a, b) => a.date.compareTo(b.date));
-    final fixed = fixedDocs.docs.map(FixedExpense.fromFirestore).toList();
-    final extras = extraDocs.docs.map(ExtraIncome.fromFirestore).toList()
-      ..sort((a, b) => a.monthKey.compareTo(b.monthKey));
+    final expenses = <Expense>[];
+    for (final d in expenseDocs.docs) {
+      final unpacked = await VaultFirestoreCodec.unpack(
+        uid: uid,
+        rawData: d.data(),
+      );
+      expenses.add(Expense.fromMap(d.id, unpacked));
+    }
+    expenses.sort((a, b) => a.date.compareTo(b.date));
+
+    final fixed = <FixedExpense>[];
+    for (final d in fixedDocs.docs) {
+      final unpacked = await VaultFirestoreCodec.unpack(
+        uid: uid,
+        rawData: d.data(),
+      );
+      fixed.add(FixedExpense.fromMap(d.id, unpacked));
+    }
+
+    final extras = <ExtraIncome>[];
+    for (final d in extraDocs.docs) {
+      final unpacked = await VaultFirestoreCodec.unpack(
+        uid: uid,
+        rawData: d.data(),
+      );
+      extras.add(ExtraIncome.fromMap(d.id, unpacked));
+    }
+    extras.sort((a, b) => a.monthKey.compareTo(b.monthKey));
 
     final expensesCsv = CsvExport.build(
       headers: const [

@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:uuid/uuid.dart';
 
+import '../../../core/security/vault_firestore_codec.dart';
 import '../domain/extra_income.dart';
 import '../domain/fixed_expense.dart';
 
@@ -31,17 +32,15 @@ class FinanceRepository {
 
   /// Observa o salário mensal do usuário em centavos (null se não definido).
   Stream<int?> watchMonthlySalaryInCents(String userId) {
-    return _userDoc(userId).snapshots().map((doc) {
-      final raw = doc.data()?['monthlySalaryInCents'];
-      if (raw is num) {
-        final cents = raw.toInt();
-        return cents > 0 ? cents : null;
-      }
-      return null;
+    return _userDoc(userId).snapshots().asyncMap((doc) {
+      return VaultFirestoreCodec.unpackSalary(
+        uid: userId,
+        userData: doc.data(),
+      );
     });
   }
 
-  /// Salva ou limpa o salário mensal do usuário (Offline-First).
+  /// Salva ou limpa o salário mensal do usuário (Offline-First, cifrado quando cofre ativo).
   void saveMonthlySalaryInCents({
     required String userId,
     required int? salaryInCents,
@@ -50,18 +49,28 @@ class FinanceRepository {
         ? salaryInCents
         : null;
 
-    unawaited(
-      _userDoc(userId).set({
-        'monthlySalaryInCents': normalized,
-        'updatedAt': FieldValue.serverTimestamp(),
-      }, SetOptions(merge: true)),
-    );
+    unawaited(() async {
+      final update = await VaultFirestoreCodec.packSalary(
+        uid: userId,
+        salaryInCents: normalized,
+      );
+      await _userDoc(userId).set(update, SetOptions(merge: true));
+    }());
   }
 
   /// Observa todos os gastos fixos mensais do usuário ordenados por vencimento e título.
   Stream<List<FixedExpense>> watchFixedExpenses(String userId) {
-    return _fixedExpensesCollection(userId).snapshots().map((snapshot) {
-      final list = snapshot.docs.map(FixedExpense.fromFirestore).toList();
+    return _fixedExpensesCollection(userId).snapshots().asyncMap((
+      snapshot,
+    ) async {
+      final list = <FixedExpense>[];
+      for (final doc in snapshot.docs) {
+        final unpacked = await VaultFirestoreCodec.unpack(
+          uid: userId,
+          rawData: doc.data(),
+        );
+        list.add(FixedExpense.fromMap(doc.id, unpacked));
+      }
       list.sort((a, b) {
         // Ativos primeiro, depois por dia de vencimento e por nome
         if (a.isActive != b.isActive) {
@@ -83,11 +92,14 @@ class FinanceRepository {
   }) {
     final id = (isNew && expense.id.isEmpty) ? _uuid.v4() : expense.id;
 
-    unawaited(
-      _fixedExpensesCollection(userId)
-          .doc(id)
-          .set(expense.toMap(isNew: isNew), SetOptions(merge: true)),
-    );
+    unawaited(() async {
+      final packed = await VaultFirestoreCodec.pack(
+        uid: userId,
+        fullData: expense.toMap(isNew: isNew),
+        keepPlainKeys: VaultFirestoreCodec.fixedExpensePlainKeys,
+      );
+      await _fixedExpensesCollection(userId).doc(id).set(packed);
+    }());
 
     return id;
   }
@@ -120,8 +132,17 @@ class FinanceRepository {
   /// Observa todas as entradas extras do usuário, da mais recente para a mais antiga
   /// (por mês de competência e, dentro do mês, por título).
   Stream<List<ExtraIncome>> watchExtraIncomes(String userId) {
-    return _extraIncomesCollection(userId).snapshots().map((snapshot) {
-      final list = snapshot.docs.map(ExtraIncome.fromFirestore).toList();
+    return _extraIncomesCollection(userId).snapshots().asyncMap((
+      snapshot,
+    ) async {
+      final list = <ExtraIncome>[];
+      for (final doc in snapshot.docs) {
+        final unpacked = await VaultFirestoreCodec.unpack(
+          uid: userId,
+          rawData: doc.data(),
+        );
+        list.add(ExtraIncome.fromMap(doc.id, unpacked));
+      }
       list.sort((a, b) {
         final monthCompare = b.monthKey.compareTo(a.monthKey);
         if (monthCompare != 0) return monthCompare;
@@ -140,11 +161,14 @@ class FinanceRepository {
   }) {
     final id = (isNew && income.id.isEmpty) ? _uuid.v4() : income.id;
 
-    unawaited(
-      _extraIncomesCollection(userId)
-          .doc(id)
-          .set(income.toMap(isNew: isNew), SetOptions(merge: true)),
-    );
+    unawaited(() async {
+      final packed = await VaultFirestoreCodec.pack(
+        uid: userId,
+        fullData: income.toMap(isNew: isNew),
+        keepPlainKeys: VaultFirestoreCodec.extraIncomePlainKeys,
+      );
+      await _extraIncomesCollection(userId).doc(id).set(packed);
+    }());
 
     return id;
   }

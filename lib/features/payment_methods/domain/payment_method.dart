@@ -140,11 +140,22 @@ class PaymentMethod {
     DocumentSnapshot<Map<String, dynamic>> doc, {
     String? fallbackGroupId,
   }) {
-    final data = doc.data() ?? {};
+    return PaymentMethod.fromMap(
+      doc.id,
+      doc.data() ?? const <String, dynamic>{},
+      fallbackGroupId: fallbackGroupId,
+    );
+  }
+
+  factory PaymentMethod.fromMap(
+    String id,
+    Map<String, dynamic> data, {
+    String? fallbackGroupId,
+  }) {
     final createdAtRaw = data['createdAt'];
 
     return PaymentMethod(
-      id: doc.id,
+      id: id,
       name: (data['name'] as String?) ?? 'Sem nome',
       type: PaymentMethodType.fromString(data['type'] as String?),
       limitInCents: (data['limitInCents'] as num?)?.toInt(),

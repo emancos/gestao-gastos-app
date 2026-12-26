@@ -62,12 +62,18 @@ class ExtraIncome {
   factory ExtraIncome.fromFirestore(
     DocumentSnapshot<Map<String, dynamic>> doc,
   ) {
-    final data = doc.data() ?? {};
+    return ExtraIncome.fromMap(
+      doc.id,
+      doc.data() ?? const <String, dynamic>{},
+    );
+  }
+
+  factory ExtraIncome.fromMap(String id, Map<String, dynamic> data) {
     final now = DateTime.now();
     final rawCreatedAt = data['createdAt'];
 
     return ExtraIncome(
-      id: doc.id,
+      id: id,
       title: (data['title'] as String?) ?? 'Entrada extra',
       amountInCents: (data['amountInCents'] as num?)?.toInt() ?? 0,
       year: (data['year'] as num?)?.toInt() ?? now.year,
