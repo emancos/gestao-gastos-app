@@ -10,6 +10,7 @@ import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'core/backup/auto_backup_scheduler.dart';
 import 'core/config/app_info.dart';
 import 'core/router/app_router.dart';
 import 'core/theme/app_theme.dart';
@@ -32,11 +33,15 @@ Future<void> main() async {
 
   if (!kIsWeb) {
     await GoogleSignIn.instance.initialize();
+    await AutoBackupScheduler.initializeBackgroundWorker();
   }
 
   // Preferências locais do aparelho (ocultar valores, bloqueio, recibos...).
   // Carregadas antes do runApp para que valores sensíveis nunca "pisquem".
   final sharedPreferences = await SharedPreferences.getInstance();
+  await AutoBackupScheduler.syncSchedule(
+    readAutoBackupSettings(sharedPreferences),
+  );
 
   runApp(
     ProviderScope(

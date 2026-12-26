@@ -1,7 +1,9 @@
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../../core/backup/auto_backup_scheduler.dart';
 import '../../../core/backup/google_drive_backup_service.dart';
 import '../../../core/theme/app_theme.dart';
 
@@ -78,6 +80,9 @@ class _GoogleDriveBackupScreenState
       final meta = await ref
           .read(googleDriveBackupServiceProvider)
           .createBackup();
+      await ref
+          .read(autoBackupSettingsProvider.notifier)
+          .recordManualBackupSuccess(meta.modifiedTime);
       if (!mounted) return;
       setState(() {
         _metadata = meta;
@@ -176,10 +181,52 @@ class _GoogleDriveBackupScreenState
     }
   }
 
+  Future<void> _pickFrequency(AutoBackupFrequency current) async {
+    final selected = await showDialog<AutoBackupFrequency>(
+      context: context,
+      builder: (dialogContext) => SimpleDialog(
+        title: const Text('Backup automático no Google Drive'),
+        children: [
+          for (final freq in AutoBackupFrequency.values)
+            ListTile(
+              leading: Icon(
+                freq == current
+                    ? Icons.radio_button_checked_rounded
+                    : Icons.radio_button_off_rounded,
+                color: freq == current
+                    ? Theme.of(dialogContext).colorScheme.primary
+                    : null,
+              ),
+              title: Text(freq.label),
+              onTap: () => Navigator.pop(dialogContext, freq),
+            ),
+        ],
+      ),
+    );
+    if (selected == null || selected == current || !mounted) return;
+
+    await ref
+        .read(autoBackupSettingsProvider.notifier)
+        .setFrequency(selected);
+
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          selected == AutoBackupFrequency.off
+              ? 'Backup automático desativado.'
+              : 'Backup automático agendado: ${selected.label}.',
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final dateFmt = DateFormat("dd/MM/yyyy 'às' HH:mm");
+    final autoSettings = ref.watch(autoBackupSettingsProvider);
+    final effectiveLastBackup = _metadata?.modifiedTime ?? autoSettings.lastBackupAt;
 
     return Scaffold(
       appBar: AppBar(title: const Text('Backup no Google Drive')),
@@ -229,8 +276,8 @@ class _GoogleDriveBackupScreenState
                               ),
                               const SizedBox(height: 2),
                               Text(
-                                _metadata != null
-                                    ? dateFmt.format(_metadata!.modifiedTime)
+                                effectiveLastBackup != null
+                                    ? dateFmt.format(effectiveLastBackup)
                                     : (_checkedOnce
                                           ? 'Nenhum backup encontrado ainda'
                                           : 'Toque em verificar ou fazer backup'),
@@ -362,6 +409,105 @@ class _GoogleDriveBackupScreenState
                 ],
               ),
               const SizedBox(height: 16),
+
+              // ── Backup automático agendado (estilo WhatsApp) ──
+              Card(
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 8),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
+                        child: Row(
+                          children: [
+                            Icon(
+                              Icons.schedule_rounded,
+                              size: 18,
+                              color: theme.colorScheme.primary,
+                            ),
+                            const SizedBox(width: 8),
+                            Text(
+                              'Backup automático agendado',
+                              style: theme.textTheme.titleSmall?.copyWith(
+                                fontWeight: FontWeight.w800,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      if (kIsWeb)
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
+                          child: Text(
+                            'O serviço agendado em segundo plano funciona no aplicativo Android. '
+                            'Na versão Web, use o botão "Fazer backup agora" sempre que quiser salvar.',
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              color: theme.colorScheme.onSurfaceVariant,
+                            ),
+                          ),
+                        )
+                      else ...[
+                        ListTile(
+                          leading: const Icon(Icons.event_repeat_rounded),
+                          title: const Text('Frequência do backup'),
+                          subtitle: Text(autoSettings.frequency.label),
+                          trailing: const Icon(Icons.chevron_right_rounded),
+                          onTap: _isBusy
+                              ? null
+                              : () => _pickFrequency(autoSettings.frequency),
+                        ),
+                        SwitchListTile(
+                          secondary: const Icon(Icons.wifi_rounded),
+                          title: const Text('Fazer backup apenas no Wi-Fi'),
+                          subtitle: const Text(
+                            'Evita consumo de dados móveis no serviço em segundo plano.',
+                          ),
+                          value: autoSettings.wifiOnly,
+                          onChanged: autoSettings.isEnabled
+                              ? (val) => ref
+                                    .read(autoBackupSettingsProvider.notifier)
+                                    .setWifiOnly(val)
+                              : null,
+                        ),
+                        if (autoSettings.isEnabled) ...[
+                          const Divider(height: 8),
+                          Padding(
+                            padding: const EdgeInsets.fromLTRB(16, 8, 16, 10),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                if (autoSettings.nextScheduledAt != null)
+                                  Text(
+                                    'Próximo backup previsto: '
+                                    '${dateFmt.format(autoSettings.nextScheduledAt!)}',
+                                    style: theme.textTheme.bodySmall?.copyWith(
+                                      color: theme.colorScheme.onSurfaceVariant,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                if (autoSettings.lastStatus ==
+                                    'needs_reauth') ...[
+                                  const SizedBox(height: 6),
+                                  Text(
+                                    'Atenção: o serviço automático precisa que você toque em '
+                                    '"Fazer backup agora" uma vez para renovar a permissão do Google Drive.',
+                                    style: theme.textTheme.bodySmall?.copyWith(
+                                      color: theme.colorScheme.error,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                ],
+                              ],
+                            ),
+                          ),
+                        ],
+                      ],
+                    ],
+                  ),
+                ),
+              ),
+              const SizedBox(height: 12),
 
               // ── O que é incluído no backup ──
               Card(

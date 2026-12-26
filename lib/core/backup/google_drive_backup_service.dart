@@ -124,25 +124,73 @@ class GoogleDriveBackupService {
     return value;
   }
 
-  Future<({String accessToken, String? email})> _authorizeDrive() async {
+  Future<({String accessToken, String? email})> _authorizeDrive({
+    bool silent = false,
+  }) async {
     if (kIsWeb) {
-      throw const DriveBackupException(
-        'Backup no Google Drive está disponível no app Android/iOS.',
-      );
+      if (silent) {
+        throw const DriveBackupException(
+          'Backup silencioso em segundo plano não disponível no navegador.',
+        );
+      }
+      try {
+        final provider = GoogleAuthProvider()
+          ..addScope(driveAppDataScope)
+          ..setCustomParameters({'prompt': 'consent'});
+        final currentUser = _auth.currentUser;
+        final UserCredential result;
+        if (currentUser != null &&
+            currentUser.providerData.any((p) => p.providerId == 'google.com')) {
+          result = await currentUser.reauthenticateWithPopup(provider);
+        } else {
+          result = await _auth.signInWithPopup(provider);
+        }
+        final oauth = result.credential;
+        final token = oauth is OAuthCredential ? oauth.accessToken : null;
+        if (token == null || token.isEmpty) {
+          throw const DriveBackupException(
+            'Não foi possível obter permissão de acesso ao Google Drive no navegador.',
+          );
+        }
+        return (accessToken: token, email: result.user?.email);
+      } on FirebaseAuthException catch (e) {
+        if (e.code == 'popup-closed-by-user' ||
+            e.code == 'cancelled-popup-request') {
+          throw const DriveBackupException(
+            'Autorização cancelada pelo usuário.',
+          );
+        }
+        throw DriveBackupException(
+          'Erro ao autorizar Google Drive no navegador (${e.code}).',
+        );
+      }
     }
 
     try {
       GoogleSignInAccount? account = await GoogleSignIn.instance
           .attemptLightweightAuthentication();
-      account ??= await GoogleSignIn.instance.authenticate();
+      if (account == null) {
+        if (silent) {
+          throw const DriveBackupException(
+            'Sessão do Google Drive precisa ser reautorizada.',
+          );
+        }
+        account = await GoogleSignIn.instance.authenticate();
+      }
 
-      final authz =
-          await account.authorizationClient.authorizationForScopes([
-            driveAppDataScope,
-          ]) ??
-          await account.authorizationClient.authorizeScopes([
-            driveAppDataScope,
-          ]);
+      var authz = await account.authorizationClient.authorizationForScopes([
+        driveAppDataScope,
+      ]);
+      if (authz == null) {
+        if (silent) {
+          throw const DriveBackupException(
+            'Permissão do Google Drive precisa ser reautorizada.',
+          );
+        }
+        authz = await account.authorizationClient.authorizeScopes([
+          driveAppDataScope,
+        ]);
+      }
 
       if (authz.accessToken.isEmpty) {
         throw const DriveBackupException(
@@ -180,9 +228,30 @@ class GoogleDriveBackupService {
     );
 
     if (response.statusCode == 403) {
-      throw const DriveBackupException(
+      String? reason;
+      String? apiMessage;
+      try {
+        final err = jsonDecode(response.body) as Map<String, dynamic>;
+        final errorObj = err['error'] as Map<String, dynamic>?;
+        apiMessage = errorObj?['message'] as String?;
+        final errors = errorObj?['errors'] as List<dynamic>?;
+        if (errors != null && errors.isNotEmpty) {
+          reason = (errors.first as Map<String, dynamic>)['reason'] as String?;
+        }
+      } catch (_) {}
+
+      if (reason == 'insufficientPermissions' ||
+          (apiMessage?.toLowerCase().contains('insufficient') ?? false)) {
+        throw const DriveBackupException(
+          'Permissão do Google Drive não concedida (403). '
+          'Marque a caixa de permissão do Google Drive na tela do Google e tente novamente.',
+        );
+      }
+
+      throw DriveBackupException(
         'Acesso negado ao Google Drive (403). Verifique se a Google Drive API '
-        'está ativada no Google Cloud Console do projeto.',
+        'está ativada no Google Cloud Console do projeto.'
+        '${apiMessage != null && apiMessage.isNotEmpty ? '\nDetalhe: $apiMessage' : ''}',
       );
     }
     if (response.statusCode != 200) {
@@ -216,13 +285,16 @@ class GoogleDriveBackupService {
 
   /// Coleta todas as despesas pessoais, fixos, entradas extras, cartões,
   /// fechamentos mensais e configurações do usuário e envia para `appDataFolder`.
-  Future<DriveBackupMetadata> createBackup() async {
+  ///
+  /// Quando [silent] é `true`, usa apenas credenciais já autorizadas sem abrir
+  /// telas de login/consentimento (ideal para execução em segundo plano).
+  Future<DriveBackupMetadata> createBackup({bool silent = false}) async {
     final user = _auth.currentUser;
     if (user == null) {
       throw const DriveBackupException('Faça login para realizar o backup.');
     }
 
-    final auth = await _authorizeDrive();
+    final auth = await _authorizeDrive(silent: silent);
     final userDocRef = _firestore.collection('users').doc(user.uid);
     final userSnap = await userDocRef.get();
     final userData = userSnap.data() ?? const <String, dynamic>{};
