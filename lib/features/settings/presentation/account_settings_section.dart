@@ -111,7 +111,7 @@ class AccountSettingsSection extends ConsumerWidget {
           ),
         ListTile(
           leading: const Icon(Icons.verified_user_outlined),
-          title: const Text('Criptografia Zero-Knowledge'),
+          title: const Text('Cofre'),
           subtitle: const Text(
             'Código de recuperação, chave no Google Drive e status do cofre.',
           ),

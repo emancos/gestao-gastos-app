@@ -71,7 +71,7 @@ class WebDesktopShell extends ConsumerWidget {
     }
     if (path.startsWith('/vault-settings')) {
       return (
-        title: 'Criptografia Zero-Knowledge',
+        title: 'Cofre',
         subtitle: 'Código de recuperação, chave no Google Drive e status do cofre',
       );
     }
@@ -139,9 +139,11 @@ class WebDesktopShell extends ConsumerWidget {
 
     final appUser = ref.watch(currentAppUserProvider).value;
     final firebaseUser = ref.watch(authStateProvider).value;
+    final versionInfo = ref.watch(appVersionProvider).value;
     final displayName =
         appUser?.name ?? firebaseUser?.displayName ?? AppInfo.name;
     final userEmail = appUser?.email ?? firebaseUser?.email ?? '';
+    final versionSuffix = versionInfo != null ? ' · v${versionInfo.version}' : '';
 
     final isHome = location == '/home';
     final isGroupsRoute = location.startsWith('/groups');
@@ -212,7 +214,7 @@ class WebDesktopShell extends ConsumerWidget {
                                   ),
                                 ),
                                 Text(
-                                  kIsWeb ? 'Web Dashboard' : 'Desktop',
+                                  '${kIsWeb ? 'Web' : 'Desktop'}$versionSuffix',
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
                                   style: theme.textTheme.labelSmall?.copyWith(
@@ -332,7 +334,7 @@ class WebDesktopShell extends ConsumerWidget {
                       _ShellNavItem(
                         icon: Icons.verified_user_outlined,
                         selectedIcon: Icons.verified_user_rounded,
-                        label: 'Criptografia do Cofre',
+                        label: 'Cofre',
                         selected: location.startsWith('/vault-settings'),
                         onTap: () => context.go('/vault-settings'),
                       ),
