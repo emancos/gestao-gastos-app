@@ -1,0 +1,156 @@
+name: ContaCerta Web - Deploy to VPS
+
+on:
+  push:
+    branches: ["main"]
+  workflow_dispatch:
+
+concurrency:
+  group: contacerta-web-deploy-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  REGISTRY: ghcr.io
+
+jobs:
+  test:
+    name: Analyze & Test (Flutter)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Static analysis
+        run: flutter analyze
+
+      - name: Run unit tests
+        run: flutter test
+
+  build:
+    name: Build Web & Push ARM64 Image
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      image_ref: ${{ steps.meta.outputs.image_ref }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Compute lowercase GHCR image name
+        id: meta
+        run: |
+          REPO_LOWER=$(echo "${{ github.repository }}" | tr '[:upper:]' '[:lower:]')
+          echo "image_ref=${{ env.REGISTRY }}/${REPO_LOWER}-web:latest" >> "$GITHUB_OUTPUT"
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Build Flutter Web (release)
+        run: |
+          flutter build web --release
+          rm -rf deploy/web/dist
+          cp -r build/web deploy/web/dist
+
+      - name: Set up QEMU (for linux/arm64)
+        uses: docker/setup-qemu-action@v3
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push ARM64 Docker image
+        uses: docker/build-push-action@v6
+        with:
+          context: ./deploy/web
+          file: ./deploy/web/Dockerfile
+          push: true
+          platforms: linux/arm64
+          tags: ${{ steps.meta.outputs.image_ref }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+  deploy:
+    name: Deploy to Oracle VPS (ARM64)
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Ensure /opt/conta-certa exists on VPS
+        uses: appleboy/ssh-action@v1.0.0
+        with:
+          host: ${{ secrets.VPS_HOST }}
+          username: ${{ secrets.VPS_USER || secrets.VPS_USERNAME }}
+          key: ${{ secrets.VPS_KEY || secrets.VPS_SSH_KEY }}
+          port: ${{ secrets.VPS_PORT || 22 }}
+          script: |
+            sudo mkdir -p /opt/conta-certa
+            sudo chown -R "$USER":"$USER" /opt/conta-certa
+
+      - name: Copy docker-compose.yml via SCP
+        uses: appleboy/scp-action@v0.1.7
+        with:
+          host: ${{ secrets.VPS_HOST }}
+          username: ${{ secrets.VPS_USER || secrets.VPS_USERNAME }}
+          key: ${{ secrets.VPS_KEY || secrets.VPS_SSH_KEY }}
+          port: ${{ secrets.VPS_PORT || 22 }}
+          source: "deploy/web/docker-compose.yml"
+          strip_components: 2
+          target: "/opt/conta-certa"
+
+      - name: Deploy container via SSH
+        uses: appleboy/ssh-action@v1.0.0
+        with:
+          host: ${{ secrets.VPS_HOST }}
+          username: ${{ secrets.VPS_USER || secrets.VPS_USERNAME }}
+          key: ${{ secrets.VPS_KEY || secrets.VPS_SSH_KEY }}
+          port: ${{ secrets.VPS_PORT || 22 }}
+          script: |
+            set -e
+            cd /opt/conta-certa
+
+            export CONTACERTA_WEB_IMAGE="${{ needs.build.outputs.image_ref }}"
+
+            # Persiste a referência da imagem no .env local (útil para comandos manuais)
+            touch .env
+            grep -v '^CONTACERTA_WEB_IMAGE=' .env > .env.tmp || true
+            echo "CONTACERTA_WEB_IMAGE=${CONTACERTA_WEB_IMAGE}" >> .env.tmp
+            mv .env.tmp .env
+
+            # Autentica o Docker da VPS no GitHub Container Registry
+            echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+
+            # Baixa a imagem linux/arm64 atualizada e recria o container
+            docker compose pull contacerta-web
+            docker compose up -d --no-build --remove-orphans contacerta-web
+
+            # Limpa imagens antigas não utilizadas
+            docker image prune -f

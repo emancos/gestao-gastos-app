@@ -1,5 +1,6 @@
 services:
   contacerta-web:
+    image: ${CONTACERTA_WEB_IMAGE:-contacerta-web:latest}
     build:
       context: .
       dockerfile: Dockerfile
