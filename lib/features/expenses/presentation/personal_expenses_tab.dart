@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../../core/location/location_providers.dart';
 import '../../../core/theme/app_theme.dart';
+import '../../../core/ui/web_desktop_helpers.dart';
 import '../../../core/utils/currency_utils.dart';
 import '../../../core/utils/financial_period.dart';
 import '../../auth/presentation/auth_providers.dart';
@@ -17,6 +18,7 @@ import 'expense_delete_helper.dart';
 import 'expense_detail_screen.dart';
 import 'expense_form_screen.dart';
 import 'expense_providers.dart';
+import 'widgets/personal_expenses_desktop_view.dart';
 
 enum _MonthFilter { all, open, paid, installments }
 
@@ -306,6 +308,107 @@ class _PersonalExpensesTabState extends ConsumerState<PersonalExpensesTab> {
         final successFg = isDark
             ? const Color(0xFF6EE7B7)
             : const Color(0xFF065F46);
+
+        if (isWebDesktopLayout(context)) {
+          final desktopExpenses = isSearching
+              ? [
+                  for (final k in searchMonthKeys) ...?searchGrouped[k],
+                ]
+              : visibleMonthExpenses;
+
+          final desktopFilterChips = isSearching
+              ? <Widget>[
+                  ChoiceChip(
+                    label: const Text('Todos os meses'),
+                    selected: _searchScope == _SearchScope.allMonths,
+                    onSelected: (_) =>
+                        setState(() => _searchScope = _SearchScope.allMonths),
+                  ),
+                  const SizedBox(width: 8),
+                  ChoiceChip(
+                    label: Text('Só ${_formatMonthKeyFull(activeMonthKey)}'),
+                    selected: _searchScope == _SearchScope.currentMonth,
+                    onSelected: (_) => setState(
+                      () => _searchScope = _SearchScope.currentMonth,
+                    ),
+                  ),
+                ]
+              : <Widget>[
+                  ChoiceChip(
+                    label: Text('Todas (${monthExpenses.length})'),
+                    selected: _monthFilter == _MonthFilter.all,
+                    onSelected: (_) =>
+                        setState(() => _monthFilter = _MonthFilter.all),
+                  ),
+                  const SizedBox(width: 8),
+                  ChoiceChip(
+                    label: Text(
+                      'Em aberto (${monthExpenses.where((e) => !e.isPaid).length})',
+                    ),
+                    selected: _monthFilter == _MonthFilter.open,
+                    onSelected: (_) =>
+                        setState(() => _monthFilter = _MonthFilter.open),
+                  ),
+                  const SizedBox(width: 8),
+                  ChoiceChip(
+                    label: Text('Pagas (${monthPaidItems.length})'),
+                    selected: _monthFilter == _MonthFilter.paid,
+                    onSelected: (_) =>
+                        setState(() => _monthFilter = _MonthFilter.paid),
+                  ),
+                  const SizedBox(width: 8),
+                  ChoiceChip(
+                    label: Text(
+                      'Parceladas (${monthExpenses.where((e) => e.isInstallment).length})',
+                    ),
+                    selected: _monthFilter == _MonthFilter.installments,
+                    onSelected: (_) => setState(
+                      () => _monthFilter = _MonthFilter.installments,
+                    ),
+                  ),
+                ];
+
+          return PersonalExpensesDesktopView(
+            searchController: _searchController,
+            searchFocusNode: _searchFocusNode,
+            searchQuery: _searchQuery,
+            onSearchChanged: (value) => setState(() => _searchQuery = value),
+            onClearSearch: () {
+              _searchController.clear();
+              setState(() => _searchQuery = '');
+            },
+            activeMonthLabel: _formatMonthKeyFull(activeMonthKey),
+            isMonthSettled: isMonthSettled,
+            canGoPrevMonth: activeIdx > 0,
+            canGoNextMonth: activeIdx < chronologicalKeys.length - 1,
+            onPrevMonth: () => setState(() {
+              _selectedMonthKey = chronologicalKeys[activeIdx - 1];
+              _showMonthDrawer = false;
+            }),
+            onNextMonth: () => setState(() {
+              _selectedMonthKey = chronologicalKeys[activeIdx + 1];
+              _showMonthDrawer = false;
+            }),
+            isSearching: isSearching,
+            displayedExpenses: desktopExpenses,
+            filterChips: desktopFilterChips,
+            monthTotalCents: monthTotalCents,
+            monthRemainingCents: monthRemainingCents,
+            dateFormat: dateFormat,
+            onTogglePaid: _togglePaid,
+            onDelete: (exp) => confirmAndDeletePersonalExpense(
+              context: context,
+              ref: ref,
+              expense: exp,
+              allPersonalExpenses: expenses,
+            ),
+            onOpenLocation: (exp) {
+              if (exp.hasLocation) {
+                ref.read(locationServiceProvider).openInMaps(exp.location!);
+              }
+            },
+          );
+        }
 
         return Center(
           child: ConstrainedBox(
