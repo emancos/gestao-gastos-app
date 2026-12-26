@@ -6,6 +6,8 @@ import 'package:flutter/foundation.dart';
 import 'package:google_sign_in/google_sign_in.dart';
 import 'package:http/http.dart' as http;
 
+import '../security/vault_firestore_codec.dart';
+
 class DriveBackupException implements Exception {
   const DriveBackupException(this.message);
   final String message;
@@ -302,15 +304,21 @@ class GoogleDriveBackupService {
     final collectionsPayload = <String, List<Map<String, dynamic>>>{};
     for (final col in _subcollections) {
       final snap = await userDocRef.collection(col).get();
-      collectionsPayload[col] = snap.docs
-          .map(
-            (doc) => {
-              'id': doc.id,
-              'data': encodeFirestoreValue(doc.data()),
-            },
-          )
-          .toList(growable: false);
+      final items = <Map<String, dynamic>>[];
+      for (final doc in snap.docs) {
+        final unpacked = await VaultFirestoreCodec.unpack(
+          uid: user.uid,
+          rawData: doc.data(),
+        );
+        items.add({'id': doc.id, 'data': encodeFirestoreValue(unpacked)});
+      }
+      collectionsPayload[col] = items;
     }
+
+    final plainSalary = await VaultFirestoreCodec.unpackSalary(
+      uid: user.uid,
+      userData: userData,
+    );
 
     final now = DateTime.now().toUtc();
     final payload = <String, dynamic>{
@@ -319,7 +327,7 @@ class GoogleDriveBackupService {
       'createdAt': now.toIso8601String(),
       'userId': user.uid,
       'userEmail': user.email,
-      'monthlySalaryInCents': userData['monthlySalaryInCents'],
+      'monthlySalaryInCents': plainSalary,
       'settings': encodeFirestoreValue(userData['settings']),
       'collections': collectionsPayload,
     };
@@ -460,12 +468,16 @@ class GoogleDriveBackupService {
     }
 
     // Restaura salário e configurações do documento raiz do usuário
+    final salaryRaw = decoded['monthlySalaryInCents'];
+    final salaryInt = salaryRaw is num ? salaryRaw.toInt() : null;
+    final salaryUpdate = await VaultFirestoreCodec.packSalary(
+      uid: user.uid,
+      salaryInCents: salaryInt,
+    );
     final rootUpdate = <String, dynamic>{
+      ...salaryUpdate,
       'updatedAt': FieldValue.serverTimestamp(),
     };
-    if (decoded.containsKey('monthlySalaryInCents')) {
-      rootUpdate['monthlySalaryInCents'] = decoded['monthlySalaryInCents'];
-    }
     if (decoded['settings'] != null) {
       rootUpdate['settings'] = decodeFirestoreValue(decoded['settings']);
     }
@@ -489,7 +501,21 @@ class GoogleDriveBackupService {
           restoredData['ownerId'] = user.uid;
           restoredData['paidByUserId'] = user.uid;
         }
-        entries.add((id: id, data: restoredData));
+        final keepPlain = switch (col) {
+          'expenses' => VaultFirestoreCodec.expensePlainKeys,
+          'fixed_expenses' => VaultFirestoreCodec.fixedExpensePlainKeys,
+          'extra_incomes' => VaultFirestoreCodec.extraIncomePlainKeys,
+          'payment_methods' => VaultFirestoreCodec.paymentMethodPlainKeys,
+          _ => null,
+        };
+        final toWrite = keepPlain != null
+            ? await VaultFirestoreCodec.pack(
+                uid: user.uid,
+                fullData: restoredData,
+                keepPlainKeys: keepPlain,
+              )
+            : restoredData;
+        entries.add((id: id, data: toWrite));
       }
 
       await _commitInChunks(
@@ -497,7 +523,6 @@ class GoogleDriveBackupService {
         (batch, entry) => batch.set(
           userDocRef.collection(col).doc(entry.id),
           entry.data,
-          SetOptions(merge: mode == BackupRestoreMode.merge),
         ),
       );
       counts[col] = entries.length;

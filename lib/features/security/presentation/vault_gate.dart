@@ -8,6 +8,7 @@ import '../../../core/security/group_vault_service.dart';
 import '../../../core/security/personal_vault_service.dart';
 import '../../../core/security/vault_firestore_codec.dart';
 import '../../../core/theme/app_theme.dart';
+import '../../../core/ui/web_desktop_helpers.dart';
 
 /// Portão obrigatório pós-login que garante que o Cofre Zero-Knowledge
 /// esteja configurado e desbloqueado antes de exibir o [child] (`HomeScreen`).
@@ -953,12 +954,65 @@ class VaultSettingsScreen extends StatefulWidget {
 }
 
 class _VaultSettingsScreenState extends State<VaultSettingsScreen> {
+  final _localStore = VaultLocalKeyStore();
   final _driveKeyService = VaultDriveKeyService();
   final _migrationService = VaultMigrationService();
+  final _importCodeController = TextEditingController();
 
   bool _isBusy = false;
   bool _showCode = false;
   String? _statusMessage;
+
+  @override
+  void dispose() {
+    _importCodeController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _applyRecoveryCode() async {
+    final user = FirebaseAuth.instance.currentUser;
+    if (user == null) return;
+
+    setState(() {
+      _isBusy = true;
+      _statusMessage = null;
+    });
+    try {
+      final dek = PersonalVaultCrypto.parseRecoveryCode(
+        _importCodeController.text,
+      );
+      final keyCheck = await PersonalVaultCrypto.createKeyCheck(dek);
+
+      await _localStore.saveDek(user.uid, dek);
+      PersonalVaultSession.instance.unlock(user.uid, dek);
+      await GroupVaultService().loadAllUserGroupKeys(uid: user.uid);
+
+      await FirebaseFirestore.instance.collection('users').doc(user.uid).set({
+        'vault': {'enabled': true, 'keyCheck': keyCheck},
+      }, SetOptions(merge: true));
+
+      try {
+        await _driveKeyService.saveDekToDrive(uid: user.uid, dek: dek);
+      } catch (_) {
+        // Drive opcional caso o usuário não autorize agora
+      }
+
+      _importCodeController.clear();
+      if (!mounted) return;
+      setState(
+        () => _statusMessage =
+            'Chave restaurada com sucesso! Volte ao Resumo para carregar seus dados.',
+      );
+    } on VaultException catch (e) {
+      if (!mounted) return;
+      setState(() => _statusMessage = e.message);
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _statusMessage = 'Erro ao aplicar código: $e');
+    } finally {
+      if (mounted) setState(() => _isBusy = false);
+    }
+  }
 
   Future<void> _backupKeyToDrive() async {
     final user = FirebaseAuth.instance.currentUser;
@@ -1025,7 +1079,9 @@ class _VaultSettingsScreenState extends State<VaultSettingsScreen> {
         : null;
 
     return Scaffold(
-      appBar: AppBar(title: const Text('Criptografia Zero-Knowledge')),
+      appBar: isWebDesktopLayout(context)
+          ? null
+          : AppBar(title: const Text('Criptografia Zero-Knowledge')),
       body: Center(
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 680),
@@ -1155,6 +1211,47 @@ class _VaultSettingsScreenState extends State<VaultSettingsScreen> {
                 onPressed: _isBusy ? null : _runMigrationCheck,
                 icon: const Icon(Icons.sync_lock_rounded),
                 label: const Text('Verificar e criptografar registros legados'),
+              ),
+              const SizedBox(height: 16),
+
+              Card(
+                child: Padding(
+                  padding: const EdgeInsets.all(16),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Text(
+                        'Importar chave de outro dispositivo',
+                        style: theme.textTheme.titleSmall?.copyWith(
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        'Se seus dados antigos foram criptografados em outro dispositivo, cole aqui o Código de Recuperação original para restaurar o acesso.',
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: theme.colorScheme.onSurfaceVariant,
+                        ),
+                      ),
+                      const SizedBox(height: 10),
+                      TextField(
+                        controller: _importCodeController,
+                        enabled: !_isBusy,
+                        maxLines: 2,
+                        decoration: const InputDecoration(
+                          labelText: 'Código de Recuperação (64 hex)',
+                          hintText: 'A1B2-C3D4-...',
+                        ),
+                      ),
+                      const SizedBox(height: 10),
+                      FilledButton.tonalIcon(
+                        onPressed: _isBusy ? null : _applyRecoveryCode,
+                        icon: const Icon(Icons.vpn_key_outlined, size: 18),
+                        label: const Text('Aplicar Código de Recuperação'),
+                      ),
+                    ],
+                  ),
+                ),
               ),
 
               if (_statusMessage != null) ...[
