@@ -66,6 +66,9 @@ jobs:
       - name: Build Flutter Web (release)
         run: |
           flutter build web --release --pwa-strategy=none
+          BUILD_VER="${GITHUB_SHA:0:8}"
+          sed -i "s|\"mainJsPath\":\"main.dart.js\"|\"mainJsPath\":\"main.dart.js?v=${BUILD_VER}\"|g" build/web/flutter_bootstrap.js
+          sed -i "s|flutter_bootstrap.js|flutter_bootstrap.js?v=${BUILD_VER}|g" build/web/index.html
           rm -rf deploy/web/dist
           cp -r build/web deploy/web/dist
 
