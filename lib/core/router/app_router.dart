@@ -18,6 +18,7 @@ import '../../features/settings/presentation/about_screen.dart';
 import '../../features/settings/presentation/expense_categories_screen.dart';
 import '../../features/settings/presentation/google_drive_backup_screen.dart';
 import '../../features/settings/presentation/settings_screen.dart';
+import '../ui/web_desktop_shell.dart';
 import '../../features/groups/presentation/group_detail_screen.dart';
 import '../../features/payment_methods/presentation/group_payment_methods_screen.dart';
 import '../../features/payment_methods/presentation/payment_methods_screen.dart';
@@ -50,80 +51,87 @@ final appRouterProvider = Provider<GoRouter>((ref) {
         path: '/register',
         builder: (context, state) => const RegisterScreen(),
       ),
-      GoRoute(
-        path: '/home',
-        builder: (context, state) => const VaultGate(child: HomeScreen()),
-      ),
-      GoRoute(
-        path: '/vault-settings',
-        builder: (context, state) => const VaultSettingsScreen(),
-      ),
-      GoRoute(
-        path: '/payment-methods',
-        builder: (context, state) => const PaymentMethodsScreen(),
-      ),
-      GoRoute(
-        path: '/fixed-expenses',
-        builder: (context, state) => const FixedExpensesScreen(),
-      ),
-      GoRoute(
-        path: '/settings',
-        builder: (context, state) => const SettingsScreen(),
-      ),
-      GoRoute(
-        path: '/google-drive-backup',
-        builder: (context, state) => const GoogleDriveBackupScreen(),
-      ),
-      GoRoute(
-        path: '/expense-categories',
-        builder: (context, state) => const ExpenseCategoriesScreen(),
-      ),
-      GoRoute(
-        path: '/about',
-        builder: (context, state) => const AboutScreen(),
-      ),
-      GoRoute(
-        path: '/extra-incomes',
-        builder: (context, state) {
-          // `extra` opcional: DateTime do mês que deve abrir selecionado.
-          final initialMonth = state.extra as DateTime?;
-          return ExtraIncomesScreen(initialMonth: initialMonth);
-        },
-      ),
-      GoRoute(
-        path: '/groups/:groupId',
-        builder: (context, state) =>
-            GroupDetailScreen(groupId: state.pathParameters['groupId']!),
-      ),
-      GoRoute(
-        path: '/groups/:groupId/payment-methods',
-        builder: (context, state) => GroupPaymentMethodsScreen(
-          groupId: state.pathParameters['groupId']!,
+      ShellRoute(
+        builder: (context, state, child) => VaultGate(
+          child: WebDesktopShell(location: state.uri.path, child: child),
         ),
-      ),
-      GoRoute(
-        path: '/expense-detail',
-        builder: (context, state) {
-          final args = state.extra as ExpenseDetailArgs;
-          return ExpenseDetailScreen(args: args);
-        },
-      ),
-      GoRoute(
-        path: '/expense-form',
-        builder: (context, state) {
-          final args = state.extra as ExpenseFormArgs?;
-          return ExpenseFormScreen(
-            group: args?.group,
-            existing: args?.existing,
-          );
-        },
-      ),
-      GoRoute(
-        path: '/receipt-viewer',
-        builder: (context, state) {
-          final expense = state.extra as Expense;
-          return ReceiptViewerScreen(expense: expense);
-        },
+        routes: [
+          GoRoute(
+            path: '/home',
+            builder: (context, state) => const HomeScreen(),
+          ),
+          GoRoute(
+            path: '/vault-settings',
+            builder: (context, state) => const VaultSettingsScreen(),
+          ),
+          GoRoute(
+            path: '/payment-methods',
+            builder: (context, state) => const PaymentMethodsScreen(),
+          ),
+          GoRoute(
+            path: '/fixed-expenses',
+            builder: (context, state) => const FixedExpensesScreen(),
+          ),
+          GoRoute(
+            path: '/settings',
+            builder: (context, state) => const SettingsScreen(),
+          ),
+          GoRoute(
+            path: '/google-drive-backup',
+            builder: (context, state) => const GoogleDriveBackupScreen(),
+          ),
+          GoRoute(
+            path: '/expense-categories',
+            builder: (context, state) => const ExpenseCategoriesScreen(),
+          ),
+          GoRoute(
+            path: '/about',
+            builder: (context, state) => const AboutScreen(),
+          ),
+          GoRoute(
+            path: '/extra-incomes',
+            builder: (context, state) {
+              // `extra` opcional: DateTime do mês que deve abrir selecionado.
+              final initialMonth = state.extra as DateTime?;
+              return ExtraIncomesScreen(initialMonth: initialMonth);
+            },
+          ),
+          GoRoute(
+            path: '/groups/:groupId',
+            builder: (context, state) =>
+                GroupDetailScreen(groupId: state.pathParameters['groupId']!),
+          ),
+          GoRoute(
+            path: '/groups/:groupId/payment-methods',
+            builder: (context, state) => GroupPaymentMethodsScreen(
+              groupId: state.pathParameters['groupId']!,
+            ),
+          ),
+          GoRoute(
+            path: '/expense-detail',
+            builder: (context, state) {
+              final args = state.extra as ExpenseDetailArgs;
+              return ExpenseDetailScreen(args: args);
+            },
+          ),
+          GoRoute(
+            path: '/expense-form',
+            builder: (context, state) {
+              final args = state.extra as ExpenseFormArgs?;
+              return ExpenseFormScreen(
+                group: args?.group,
+                existing: args?.existing,
+              );
+            },
+          ),
+          GoRoute(
+            path: '/receipt-viewer',
+            builder: (context, state) {
+              final expense = state.extra as Expense;
+              return ReceiptViewerScreen(expense: expense);
+            },
+          ),
+        ],
       ),
     ],
   );
