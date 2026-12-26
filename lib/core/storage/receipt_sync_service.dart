@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:path_provider/path_provider.dart';
 
 import '../../features/expenses/data/expense_repository.dart';
@@ -77,7 +78,7 @@ class ReceiptSyncService {
   Stream<int> get pendingCountStream => _pendingCountController.stream;
 
   void startListening() {
-    if (_initialized) return;
+    if (kIsWeb || _initialized) return;
     _initialized = true;
 
     _connectivitySub = _connectivity.onConnectivityChanged.listen((results) {
@@ -149,6 +150,7 @@ class ReceiptSyncService {
 
   /// Adiciona um novo anexo à fila local e dispara a sincronização imediata.
   Future<void> enqueueUpload(PendingReceiptUpload item) async {
+    if (kIsWeb) return;
     final queue = await _readQueue();
     final updatedUploads = [
       ...queue.uploads.where((u) => u.expenseId != item.expenseId),
@@ -161,6 +163,14 @@ class ReceiptSyncService {
   /// Enfileira a exclusão no bucket OCI (remove eventual upload pendente da mesma chave).
   Future<void> enqueueDelete(String storageKey) async {
     if (storageKey.trim().isEmpty) return;
+    if (kIsWeb) {
+      try {
+        await _gateway.deleteFile(storageKey);
+      } catch (_) {
+        // Ignora erro de rede pontual na Web; exclusão de arquivo é best-effort.
+      }
+      return;
+    }
 
     final queue = await _readQueue();
     final wasStillPendingUpload = queue.uploads.any(
@@ -192,6 +202,7 @@ class ReceiptSyncService {
   /// Wi-Fi/Ethernet (as exclusões, que são leves, seguem normalmente).
   /// [forceMobileData] ignora essa preferência (sincronização manual).
   Future<void> syncPending({bool forceMobileData = false}) async {
+    if (kIsWeb) return;
     if (_isSyncing) return;
     if (_auth.currentUser == null) return;
 

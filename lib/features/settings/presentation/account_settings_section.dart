@@ -1,5 +1,7 @@
+import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
@@ -22,6 +24,27 @@ class AccountSettingsSection extends ConsumerWidget {
     );
 
     try {
+      if (kIsWeb) {
+        final files = await ref
+            .read(accountRepositoryProvider)
+            .exportCsvContents();
+        messenger.hideCurrentSnackBar();
+        await SharePlus.instance.share(
+          ShareParams(
+            files: [
+              for (final entry in files.entries)
+                XFile.fromData(
+                  utf8.encode(entry.value),
+                  name: entry.key,
+                  mimeType: 'text/csv',
+                ),
+            ],
+            subject: 'Exportação - ${AppInfo.name}',
+          ),
+        );
+        return;
+      }
+
       final paths = await ref.read(accountRepositoryProvider).exportData();
       messenger.hideCurrentSnackBar();
 

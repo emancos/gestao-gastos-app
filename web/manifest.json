@@ -1,12 +1,12 @@
 {
-    "name": "gestao_contas_app",
-    "short_name": "gestao_contas_app",
+    "name": "ContaCerta",
+    "short_name": "ContaCerta",
     "start_url": ".",
     "display": "standalone",
-    "background_color": "#0175C2",
-    "theme_color": "#0175C2",
-    "description": "A new Flutter project.",
-    "orientation": "portrait-primary",
+    "background_color": "#1D4ED8",
+    "theme_color": "#1D4ED8",
+    "description": "Controle de contas pessoais e divisão de despesas em grupo.",
+    "orientation": "any",
     "prefer_related_applications": false,
     "icons": [
         {

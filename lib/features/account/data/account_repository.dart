@@ -141,9 +141,10 @@ class AccountRepository {
   // ---------------------------------------------------------------
   // Exportação (CSV)
   // ---------------------------------------------------------------
-  /// Gera os arquivos CSV (despesas, gastos fixos e entradas extras) em uma
-  /// pasta temporária e devolve os caminhos.
-  Future<List<String>> exportData() async {
+  /// Gera o conteúdo dos arquivos CSV (despesas, gastos fixos e entradas
+  /// extras) em memória (mapa `nome_do_arquivo.csv -> conteúdo`).
+  /// Compatível com Web, Android, iOS e Desktop.
+  Future<Map<String, String>> exportCsvContents() async {
     final uid = _user.uid;
     final userDoc = _firestore.collection('users').doc(uid);
 
@@ -222,16 +223,22 @@ class AccountRepository {
       ],
     );
 
-    final tempDir = await getTemporaryDirectory();
-    final dir = Directory('${tempDir.path}/exportacao');
-    if (await dir.exists()) await dir.delete(recursive: true);
-    await dir.create(recursive: true);
-
     final files = <String, String>{
       'despesas.csv': expensesCsv,
       'gastos_fixos.csv': fixedCsv,
       'entradas_extras.csv': extrasCsv,
     };
+
+    return files;
+  }
+
+  /// Gera os arquivos CSV de exportação no disco local (Android/iOS/Desktop).
+  Future<List<String>> exportData() async {
+    final files = await exportCsvContents();
+    final tempDir = await getTemporaryDirectory();
+    final dir = Directory('${tempDir.path}/exportacao');
+    if (await dir.exists()) await dir.delete(recursive: true);
+    await dir.create(recursive: true);
 
     final paths = <String>[];
     for (final entry in files.entries) {

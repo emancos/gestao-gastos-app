@@ -2,6 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../../core/backup/auto_backup_scheduler.dart';
 import '../../../core/config/app_info.dart';
 import '../../../core/location/location_providers.dart';
 import '../../../core/storage/receipt_providers.dart';
@@ -68,16 +69,27 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     ref.watch(locationAddressSyncServiceProvider);
     // Mantém lembretes e alertas de notificação em dia.
     ref.watch(notificationCoordinatorProvider);
+    // Verifica e executa backup automático do Google Drive quando vencido.
+    ref.watch(autoBackupCoordinatorProvider);
     // Ao alternar "Ocultar valores", as abas são recriadas para reformatar os valores.
     final hideValues = ref.watch(hideValuesProvider);
     final pendingSyncCount =
         ref.watch(pendingReceiptSyncCountProvider).value ?? 0;
 
     final theme = Theme.of(context);
+    final screenWidth = MediaQuery.sizeOf(context).width;
+    final useRail = screenWidth >= 900;
+    final extendRail = screenWidth >= 1140;
     final appUser = ref.watch(currentAppUserProvider).value;
     final firebaseUser = ref.watch(authStateProvider).value;
     final displayName =
         appUser?.name ?? firebaseUser?.displayName ?? AppInfo.name;
+
+    final tabContent = IndexedStack(
+      key: ValueKey('tabs_hide_$hideValues'),
+      index: _selectedIndex,
+      children: const [DashboardTab(), PersonalExpensesTab(), GroupsTab()],
+    );
 
     return Scaffold(
       appBar: AppBar(
@@ -140,41 +152,77 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
           const SizedBox(width: 4),
         ],
       ),
-      body: IndexedStack(
-        key: ValueKey('tabs_hide_$hideValues'),
-        index: _selectedIndex,
-        children: const [DashboardTab(), PersonalExpensesTab(), GroupsTab()],
-      ),
+      body: useRail
+          ? Row(
+              children: [
+                NavigationRail(
+                  selectedIndex: _selectedIndex,
+                  extended: extendRail,
+                  minExtendedWidth: 210,
+                  labelType: extendRail
+                      ? NavigationRailLabelType.none
+                      : NavigationRailLabelType.all,
+                  onDestinationSelected: (index) =>
+                      setState(() => _selectedIndex = index),
+                  destinations: const [
+                    NavigationRailDestination(
+                      icon: Icon(Icons.insights_outlined),
+                      selectedIcon: Icon(Icons.insights_rounded),
+                      label: Text('Resumo'),
+                    ),
+                    NavigationRailDestination(
+                      icon: Icon(Icons.account_balance_wallet_outlined),
+                      selectedIcon: Icon(Icons.account_balance_wallet_rounded),
+                      label: Text('Pessoal'),
+                    ),
+                    NavigationRailDestination(
+                      icon: Icon(Icons.groups_outlined),
+                      selectedIcon: Icon(Icons.groups_rounded),
+                      label: Text('Grupos'),
+                    ),
+                  ],
+                ),
+                VerticalDivider(
+                  width: 1,
+                  thickness: 1,
+                  color: theme.colorScheme.outlineVariant,
+                ),
+                Expanded(child: tabContent),
+              ],
+            )
+          : tabContent,
       floatingActionButton: _buildFab(),
-      bottomNavigationBar: DecoratedBox(
-        decoration: BoxDecoration(
-          border: Border(
-            top: BorderSide(color: theme.colorScheme.outlineVariant),
-          ),
-        ),
-        child: NavigationBar(
-          selectedIndex: _selectedIndex,
-          onDestinationSelected: (index) =>
-              setState(() => _selectedIndex = index),
-          destinations: const [
-            NavigationDestination(
-              icon: Icon(Icons.insights_outlined),
-              selectedIcon: Icon(Icons.insights_rounded),
-              label: 'Resumo',
+      bottomNavigationBar: useRail
+          ? null
+          : DecoratedBox(
+              decoration: BoxDecoration(
+                border: Border(
+                  top: BorderSide(color: theme.colorScheme.outlineVariant),
+                ),
+              ),
+              child: NavigationBar(
+                selectedIndex: _selectedIndex,
+                onDestinationSelected: (index) =>
+                    setState(() => _selectedIndex = index),
+                destinations: const [
+                  NavigationDestination(
+                    icon: Icon(Icons.insights_outlined),
+                    selectedIcon: Icon(Icons.insights_rounded),
+                    label: 'Resumo',
+                  ),
+                  NavigationDestination(
+                    icon: Icon(Icons.account_balance_wallet_outlined),
+                    selectedIcon: Icon(Icons.account_balance_wallet_rounded),
+                    label: 'Pessoal',
+                  ),
+                  NavigationDestination(
+                    icon: Icon(Icons.groups_outlined),
+                    selectedIcon: Icon(Icons.groups_rounded),
+                    label: 'Grupos',
+                  ),
+                ],
+              ),
             ),
-            NavigationDestination(
-              icon: Icon(Icons.account_balance_wallet_outlined),
-              selectedIcon: Icon(Icons.account_balance_wallet_rounded),
-              label: 'Pessoal',
-            ),
-            NavigationDestination(
-              icon: Icon(Icons.groups_outlined),
-              selectedIcon: Icon(Icons.groups_rounded),
-              label: 'Grupos',
-            ),
-          ],
-        ),
-      ),
     );
   }
 }

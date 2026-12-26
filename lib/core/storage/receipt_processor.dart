@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
+import 'package:flutter/foundation.dart' show Uint8List, kIsWeb;
 import 'package:flutter_image_compress/flutter_image_compress.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:path_provider/path_provider.dart';
@@ -20,12 +21,16 @@ class PickedReceipt {
     required this.fileName,
     required this.mimeType,
     required this.sizeInBytes,
+    this.bytes,
   });
 
   final String localPath;
   final String fileName;
   final String mimeType;
   final int sizeInBytes;
+
+  /// Conteúdo em memória (usado no Flutter Web, onde não há File local).
+  final Uint8List? bytes;
 
   bool get isPdf => mimeType == 'application/pdf';
 
@@ -70,9 +75,17 @@ class ReceiptProcessor {
     );
     if (picked == null) return null;
 
+    final originalName = picked.name.isNotEmpty ? picked.name : 'nota_camera.jpg';
+    if (kIsWeb) {
+      return _buildWebPickedReceipt(
+        bytes: await picked.readAsBytes(),
+        originalName: originalName,
+      );
+    }
+
     return _compressAndPersistImage(
       sourcePath: picked.path,
-      originalName: picked.name.isNotEmpty ? picked.name : 'nota_camera.jpg',
+      originalName: originalName,
     );
   }
 
@@ -81,9 +94,18 @@ class ReceiptProcessor {
     final picked = await _imagePicker.pickImage(source: ImageSource.gallery);
     if (picked == null) return null;
 
+    final originalName =
+        picked.name.isNotEmpty ? picked.name : 'nota_galeria.jpg';
+    if (kIsWeb) {
+      return _buildWebPickedReceipt(
+        bytes: await picked.readAsBytes(),
+        originalName: originalName,
+      );
+    }
+
     return _compressAndPersistImage(
       sourcePath: picked.path,
-      originalName: picked.name.isNotEmpty ? picked.name : 'nota_galeria.jpg',
+      originalName: originalName,
     );
   }
 
@@ -94,6 +116,32 @@ class ReceiptProcessor {
       allowedExtensions: const ['jpg', 'jpeg', 'png', 'webp', 'pdf'],
     );
     if (fileInfo == null) return null;
+
+    if (kIsWeb) {
+      final bytes = await fileInfo.readAsBytes();
+      if (bytes.isEmpty) {
+        throw const ReceiptProcessingException(
+          'Não foi possível ler o conteúdo do arquivo selecionado.',
+        );
+      }
+      final ext = (fileInfo.extension ?? _extensionOf(fileInfo.name))
+          .toLowerCase();
+      final fileName = fileInfo.name.isNotEmpty ? fileInfo.name : 'nota.$ext';
+      if (ext != 'pdf' &&
+          ext != 'jpg' &&
+          ext != 'jpeg' &&
+          ext != 'png' &&
+          ext != 'webp') {
+        throw ReceiptProcessingException(
+          'Formato não suportado (.$ext). Use JPG, PNG, WEBP ou PDF.',
+        );
+      }
+      return _buildWebPickedReceipt(
+        bytes: bytes,
+        originalName: fileName,
+        overrideMimeType: _mimeFromExtension(ext),
+      );
+    }
 
     final path = fileInfo.path;
     if (path == null) {
@@ -115,6 +163,32 @@ class ReceiptProcessor {
 
     throw ReceiptProcessingException(
       'Formato não suportado (.$ext). Use JPG, PNG, WEBP ou PDF.',
+    );
+  }
+
+  PickedReceipt _buildWebPickedReceipt({
+    required Uint8List bytes,
+    required String originalName,
+    String? overrideMimeType,
+  }) {
+    if (bytes.isEmpty) {
+      throw const ReceiptProcessingException(
+        'O arquivo selecionado está vazio.',
+      );
+    }
+    if (bytes.length > maxFileSizeBytes) {
+      throw const ReceiptProcessingException(
+        'O arquivo ultrapassa o limite de 5 MB permitido pelo servidor.',
+      );
+    }
+    final ext = _extensionOf(originalName);
+    final mime = overrideMimeType ?? _mimeFromExtension(ext);
+    return PickedReceipt(
+      localPath: '',
+      fileName: originalName,
+      mimeType: mime,
+      sizeInBytes: bytes.length,
+      bytes: bytes,
     );
   }
 

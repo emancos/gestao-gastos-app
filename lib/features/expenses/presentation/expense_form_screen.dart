@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -1145,7 +1146,20 @@ class _ExpenseFormScreenState extends ConsumerState<ExpenseFormScreen> {
       }
 
       if (firstInstallmentUpload != null) {
-        unawaited(syncService.enqueueUpload(firstInstallmentUpload));
+        if (kIsWeb && _newPickedReceipt?.bytes != null) {
+          unawaited(
+            _uploadReceiptBytesOnWeb(
+              expenseId: firstInstallmentUpload.expenseId,
+              ownerId: ownerId,
+              groupId: widget.group?.id,
+              storageKey: firstInstallmentUpload.storageKey,
+              bytes: _newPickedReceipt!.bytes!,
+              mimeType: firstInstallmentUpload.mimeType,
+            ),
+          );
+        } else {
+          unawaited(syncService.enqueueUpload(firstInstallmentUpload));
+        }
       }
 
       Navigator.pop(context);
@@ -1336,21 +1350,66 @@ class _ExpenseFormScreenState extends ConsumerState<ExpenseFormScreen> {
     }
 
     if (_newPickedReceipt != null && receiptStorageKey != null) {
-      unawaited(
-        syncService.enqueueUpload(
-          PendingReceiptUpload(
+      if (kIsWeb && _newPickedReceipt!.bytes != null) {
+        unawaited(
+          _uploadReceiptBytesOnWeb(
             expenseId: expenseId,
             ownerId: ownerId,
             groupId: widget.group?.id,
             storageKey: receiptStorageKey,
-            localPath: _newPickedReceipt!.localPath,
+            bytes: _newPickedReceipt!.bytes!,
             mimeType: _newPickedReceipt!.mimeType,
           ),
-        ),
-      );
+        );
+      } else {
+        unawaited(
+          syncService.enqueueUpload(
+            PendingReceiptUpload(
+              expenseId: expenseId,
+              ownerId: ownerId,
+              groupId: widget.group?.id,
+              storageKey: receiptStorageKey,
+              localPath: _newPickedReceipt!.localPath,
+              mimeType: _newPickedReceipt!.mimeType,
+            ),
+          ),
+        );
+      }
     }
 
     Navigator.pop(context);
+  }
+
+  Future<void> _uploadReceiptBytesOnWeb({
+    required String expenseId,
+    required String ownerId,
+    required String? groupId,
+    required String storageKey,
+    required Uint8List bytes,
+    required String mimeType,
+  }) async {
+    final gateway = ref.read(ociGatewayServiceProvider);
+    final repo = ref.read(expenseRepositoryProvider);
+    try {
+      await gateway.uploadBytes(
+        storageKey: storageKey,
+        bytes: bytes,
+        mimeType: mimeType,
+      );
+      repo.updateReceiptStatus(
+        expenseId: expenseId,
+        ownerId: ownerId,
+        groupId: groupId,
+        status: 'synced',
+      );
+    } catch (_) {
+      repo.updateReceiptStatus(
+        expenseId: expenseId,
+        ownerId: ownerId,
+        groupId: groupId,
+        status: 'upload_error',
+      );
+    }
   }
 
   void _showError(String message) {
@@ -2674,12 +2733,19 @@ class _ExpenseFormScreenState extends ConsumerState<ExpenseFormScreen> {
           else
             ClipRRect(
               borderRadius: BorderRadius.circular(8),
-              child: Image.file(
-                File(picked.localPath),
-                width: 56,
-                height: 56,
-                fit: BoxFit.cover,
-              ),
+              child: kIsWeb && picked.bytes != null
+                  ? Image.memory(
+                      picked.bytes!,
+                      width: 56,
+                      height: 56,
+                      fit: BoxFit.cover,
+                    )
+                  : Image.file(
+                      File(picked.localPath),
+                      width: 56,
+                      height: 56,
+                      fit: BoxFit.cover,
+                    ),
             ),
           const SizedBox(width: 12),
           Expanded(

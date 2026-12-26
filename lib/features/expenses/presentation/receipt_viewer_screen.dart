@@ -1,8 +1,10 @@
 import 'dart:io';
 
+import 'package:flutter/foundation.dart' show Uint8List, kIsWeb;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:open_filex/open_filex.dart';
+import 'package:share_plus/share_plus.dart';
 
 import '../../../core/storage/oci_gateway_service.dart';
 import '../../../core/storage/receipt_providers.dart';
@@ -21,6 +23,7 @@ class ReceiptViewerScreen extends ConsumerStatefulWidget {
 
 class _ReceiptViewerScreenState extends ConsumerState<ReceiptViewerScreen> {
   File? _resolvedFile;
+  Uint8List? _webBytes;
   bool _isLoading = true;
   String? _errorMessage;
 
@@ -39,6 +42,34 @@ class _ReceiptViewerScreenState extends ConsumerState<ReceiptViewerScreen> {
     final expense = widget.expense;
 
     try {
+      // Na Web não há sistema de arquivos local: baixa direto em memória.
+      if (kIsWeb) {
+        if (expense.isReceiptPending) {
+          if (mounted) {
+            setState(() {
+              _isLoading = false;
+              _errorMessage =
+                  'Esta nota fiscal foi adicionada offline em outro dispositivo e ainda está aguardando sincronização.';
+            });
+          }
+          return;
+        }
+        final key = expense.receiptStorageKey;
+        if (key == null || key.isEmpty) {
+          throw const OciGatewayException('Chave do anexo não encontrada.');
+        }
+        final bytes = await ref
+            .read(ociGatewayServiceProvider)
+            .downloadBytes(key);
+        if (mounted) {
+          setState(() {
+            _webBytes = bytes;
+            _isLoading = false;
+          });
+        }
+        return;
+      }
+
       // 1. Se o arquivo local existe neste aparelho, abre instantaneamente (mesmo offline/pendente)
       if (expense.receiptLocalPath != null &&
           expense.receiptLocalPath!.isNotEmpty) {
@@ -130,7 +161,24 @@ class _ReceiptViewerScreenState extends ConsumerState<ReceiptViewerScreen> {
     }
   }
 
-  Future<void> _openPdfExternally(File file) async {
+  Future<void> _openPdfExternally(File? file) async {
+    if (kIsWeb) {
+      final bytes = _webBytes;
+      if (bytes == null) return;
+      await SharePlus.instance.share(
+        ShareParams(
+          files: [
+            XFile.fromData(
+              bytes,
+              name: widget.expense.receiptFileName ?? 'nota_fiscal.pdf',
+              mimeType: 'application/pdf',
+            ),
+          ],
+        ),
+      );
+      return;
+    }
+    if (file == null) return;
     final result = await OpenFilex.open(file.path);
     if (result.type != ResultType.done && mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -216,7 +264,8 @@ class _ReceiptViewerScreenState extends ConsumerState<ReceiptViewerScreen> {
       );
     }
 
-    if (_errorMessage != null || _resolvedFile == null) {
+    final hasContent = kIsWeb ? _webBytes != null : _resolvedFile != null;
+    if (_errorMessage != null || !hasContent) {
       return Center(
         child: Padding(
           padding: const EdgeInsets.all(24),
@@ -245,7 +294,7 @@ class _ReceiptViewerScreenState extends ConsumerState<ReceiptViewerScreen> {
       );
     }
 
-    final file = _resolvedFile!;
+    final file = _resolvedFile;
 
     if (expense.isReceiptPdf) {
       return Center(
@@ -272,7 +321,9 @@ class _ReceiptViewerScreenState extends ConsumerState<ReceiptViewerScreen> {
                   ),
                   const SizedBox(height: 8),
                   Text(
-                    'Arquivo salvo em cache local para acesso offline.',
+                    kIsWeb
+                        ? 'Clique abaixo para baixar ou abrir o PDF no navegador.'
+                        : 'Arquivo salvo em cache local para acesso offline.',
                     style: theme.textTheme.bodySmall?.copyWith(
                       color: theme.colorScheme.onSurfaceVariant,
                     ),
@@ -282,7 +333,7 @@ class _ReceiptViewerScreenState extends ConsumerState<ReceiptViewerScreen> {
                   FilledButton.icon(
                     onPressed: () => _openPdfExternally(file),
                     icon: const Icon(Icons.open_in_new_rounded),
-                    label: const Text('Abrir PDF'),
+                    label: Text(kIsWeb ? 'Baixar PDF' : 'Abrir PDF'),
                   ),
                 ],
               ),
@@ -302,7 +353,9 @@ class _ReceiptViewerScreenState extends ConsumerState<ReceiptViewerScreen> {
             child: InteractiveViewer(
               minScale: 1.0,
               maxScale: 5.0,
-              child: Image.file(file, fit: BoxFit.contain),
+              child: kIsWeb
+                  ? Image.memory(_webBytes!, fit: BoxFit.contain)
+                  : Image.file(file!, fit: BoxFit.contain),
             ),
           ),
           Positioned(

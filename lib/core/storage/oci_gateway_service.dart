@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:flutter/foundation.dart' show Uint8List, kIsWeb;
 import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
 
@@ -50,6 +51,7 @@ class OciGatewayService {
 
   /// Tamanho total (bytes) do cache de recibos baixados ou já enviados.
   Future<int> cacheSizeInBytes() async {
+    if (kIsWeb) return 0;
     final dir = await _cacheDir();
     var total = 0;
     await for (final entity in dir.list()) {
@@ -62,6 +64,7 @@ class OciGatewayService {
   /// É seguro: toda cópia aqui já existe no bucket e será baixada de novo
   /// quando o recibo for aberto. Uploads pendentes ficam em outra pasta.
   Future<int> clearCache() async {
+    if (kIsWeb) return 0;
     final dir = await _cacheDir();
     var freed = 0;
     await for (final entity in dir.list()) {
@@ -133,6 +136,7 @@ class OciGatewayService {
     required String storageKey,
     required String localPath,
   }) async {
+    if (kIsWeb) return;
     final source = File(localPath);
     if (!await source.exists()) return;
 
@@ -142,15 +146,15 @@ class OciGatewayService {
     }
   }
 
-  /// Faz upload single-part (PUT) para o Micro-Gateway -> OCI.
-  Future<void> uploadFile({
+  /// Faz upload single-part (PUT) de bytes em memória para o Micro-Gateway -> OCI.
+  /// Usado tanto pelo upload de arquivo quanto diretamente na versão Web.
+  Future<void> uploadBytes({
     required String storageKey,
-    required File file,
+    required Uint8List bytes,
     required String mimeType,
   }) async {
     final baseUrl = await _getGatewayBaseUrl();
     final uri = _buildFileUri(baseUrl, storageKey);
-    final bytes = await file.readAsBytes();
 
     Future<http.Response> send(String token) {
       return _httpClient
@@ -179,6 +183,62 @@ class OciGatewayService {
         statusCode: response.statusCode,
       );
     }
+  }
+
+  /// Faz upload single-part (PUT) para o Micro-Gateway -> OCI.
+  Future<void> uploadFile({
+    required String storageKey,
+    required File file,
+    required String mimeType,
+  }) async {
+    final bytes = await file.readAsBytes();
+    await uploadBytes(
+      storageKey: storageKey,
+      bytes: bytes,
+      mimeType: mimeType,
+    );
+  }
+
+  /// Baixa o conteúdo bruto (bytes) de um recibo do Micro-Gateway (GET).
+  /// Ideal para Flutter Web (onde não há sistema de arquivos local).
+  Future<Uint8List> downloadBytes(String storageKey) async {
+    final baseUrl = await _getGatewayBaseUrl();
+    final uri = _buildFileUri(baseUrl, storageKey);
+
+    Future<http.Response> fetch(String token) {
+      return _httpClient
+          .get(uri, headers: {'Authorization': 'Bearer $token'})
+          .timeout(const Duration(seconds: 45));
+    }
+
+    var token = await _getAuthToken();
+    var response = await fetch(token);
+
+    if (response.statusCode == 401) {
+      token = await _getAuthToken(forceRefresh: true);
+      response = await fetch(token);
+    }
+
+    if (response.statusCode == 404) {
+      throw const OciGatewayException(
+        'Nota fiscal não encontrada no servidor.',
+        statusCode: 404,
+      );
+    }
+    if (response.statusCode == 403) {
+      throw const OciGatewayException(
+        'Você não tem permissão para visualizar este anexo.',
+        statusCode: 403,
+      );
+    }
+    if (response.statusCode != 200) {
+      throw OciGatewayException(
+        'Erro ao baixar nota fiscal (${response.statusCode}).',
+        statusCode: response.statusCode,
+      );
+    }
+
+    return response.bodyBytes;
   }
 
   /// Retorna o arquivo do disco local, do cache permanente ou baixa 1x do Gateway (GET).
@@ -243,9 +303,11 @@ class OciGatewayService {
 
   /// Exclui o objeto do bucket OCI via Micro-Gateway e limpa o cache local.
   Future<void> deleteFile(String storageKey) async {
-    final cacheFile = await _cacheFileForKey(storageKey);
-    if (await cacheFile.exists()) {
-      await cacheFile.delete();
+    if (!kIsWeb) {
+      final cacheFile = await _cacheFileForKey(storageKey);
+      if (await cacheFile.exists()) {
+        await cacheFile.delete();
+      }
     }
 
     final baseUrl = await _getGatewayBaseUrl();
