@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter_map/flutter_map.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:latlong2/latlong.dart';
@@ -436,8 +437,9 @@ class _LocationPickerSheetState extends ConsumerState<_LocationPickerSheet> {
                               child: const Text('Ativar GPS'),
                             ),
                           ),
-                        ] else if (_error!.code ==
-                            LocationErrorCode.permissionDeniedForever) ...[
+                        ] else if (!kIsWeb &&
+                            _error!.code ==
+                                LocationErrorCode.permissionDeniedForever) ...[
                           const SizedBox(height: 8),
                           Align(
                             alignment: Alignment.centerRight,
@@ -593,26 +595,37 @@ class _LocationPickerSheetState extends ConsumerState<_LocationPickerSheet> {
                   ),
                 ),
               ],
-              if (_selected != null) ...[
-                const SizedBox(height: 16),
-                if (_selected!.hasCoordinates) ...[
-                  _LocationMapPreview(
+              const SizedBox(height: 16),
+              Builder(
+                builder: (context) {
+                  final hasExactCoords = _selected?.hasCoordinates == true;
+                  final mapLat = hasExactCoords
+                      ? _selected!.latitude!
+                      : (_biasLatitude ?? -14.2350);
+                  final mapLng = hasExactCoords
+                      ? _selected!.longitude!
+                      : (_biasLongitude ?? -51.9253);
+                  final mapZoom = hasExactCoords
+                      ? _mapZoom
+                      : (_biasLatitude != null ? 14.0 : 4.5);
+
+                  return _LocationMapPreview(
                     mapController: _mapController,
-                    latitude: _selected!.latitude!,
-                    longitude: _selected!.longitude!,
-                    zoom: _mapZoom,
+                    latitude: mapLat,
+                    longitude: mapLng,
+                    zoom: mapZoom,
+                    showPin: hasExactCoords,
                     isResolving: _isResolvingMapTap,
                     onTap: _onMapTap,
                     onZoomChanged: (nextZoom) {
                       setState(() => _mapZoom = nextZoom);
-                      _mapController.move(
-                        LatLng(_selected!.latitude!, _selected!.longitude!),
-                        nextZoom,
-                      );
+                      _mapController.move(LatLng(mapLat, mapLng), nextZoom);
                     },
-                  ),
-                  const SizedBox(height: 12),
-                ],
+                  );
+                },
+              ),
+              if (_selected != null) ...[
+                const SizedBox(height: 12),
                 Card(
                   color: theme.colorScheme.secondaryContainer.withValues(
                     alpha: 0.55,
@@ -698,6 +711,7 @@ class _LocationMapPreview extends StatelessWidget {
     required this.isResolving,
     required this.onTap,
     required this.onZoomChanged,
+    this.showPin = true,
   });
 
   final MapController mapController;
@@ -707,6 +721,7 @@ class _LocationMapPreview extends StatelessWidget {
   final bool isResolving;
   final ValueChanged<LatLng> onTap;
   final ValueChanged<double> onZoomChanged;
+  final bool showPin;
 
   @override
   Widget build(BuildContext context) {
@@ -736,9 +751,15 @@ class _LocationMapPreview extends StatelessWidget {
                 TileLayer(
                   urlTemplate:
                       'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
-                  userAgentPackageName: 'com.contacerta.app',
+                  userAgentPackageName: kIsWeb
+                      ? 'unknown'
+                      : 'com.contacerta.app',
+                  tileProvider: NetworkTileProvider(
+                    silenceExceptions: true,
+                  ),
                 ),
-                MarkerLayer(
+                if (showPin)
+                  MarkerLayer(
                   markers: [
                     Marker(
                       point: point,

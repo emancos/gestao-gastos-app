@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:connectivity_plus/connectivity_plus.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:geolocator/geolocator.dart';
 import 'package:http/http.dart' as http;
 import 'package:url_launcher/url_launcher.dart';
@@ -41,8 +42,8 @@ class LocationService {
        _connectivity = connectivity ?? Connectivity();
 
   static const String _nominatimHost = 'nominatim.openstreetmap.org';
-  static const Map<String, String> _nominatimHeaders = {
-    'User-Agent': 'GestaoContasApp/1.0 (flutter-expense-tracker)',
+  static Map<String, String> get _nominatimHeaders => {
+    if (!kIsWeb) 'User-Agent': 'GestaoContasApp/1.0 (flutter-expense-tracker)',
     'Accept': 'application/json',
     'Accept-Language': 'pt-BR,pt;q=0.9',
   };
@@ -53,6 +54,7 @@ class LocationService {
 
   /// Verifica se o aparelho possui alguma interface de rede ativa.
   Future<bool> hasNetworkConnection() async {
+    if (kIsWeb) return true;
     try {
       final results = await _connectivity.checkConnectivity();
       return results.any((r) => r != ConnectivityResult.none);
@@ -65,6 +67,7 @@ class LocationService {
   /// (sem abrir diálogo de permissão) para priorizar lojas próximas na busca.
   Future<({double latitude, double longitude})?>
   tryGetLastKnownCoordinates() async {
+    if (kIsWeb) return null;
     try {
       final permission = await Geolocator.checkPermission();
       if (permission != LocationPermission.always &&
@@ -89,54 +92,95 @@ class LocationService {
   Future<ExpenseLocation> getCurrentLocation({
     bool requestPermissionIfNeeded = true,
   }) async {
-    final serviceEnabled = await Geolocator.isLocationServiceEnabled();
-    if (!serviceEnabled) {
-      throw const LocationException(
-        code: LocationErrorCode.serviceDisabled,
-        message: 'A localização (GPS) do aparelho está desativada.',
-      );
-    }
-
-    var permission = await Geolocator.checkPermission();
-    if (permission == LocationPermission.denied && requestPermissionIfNeeded) {
-      permission = await Geolocator.requestPermission();
-    }
-
-    if (permission == LocationPermission.denied) {
-      throw const LocationException(
-        code: LocationErrorCode.permissionDenied,
-        message: 'Permissão de localização negada.',
-      );
-    }
-
-    if (permission == LocationPermission.deniedForever) {
-      throw const LocationException(
-        code: LocationErrorCode.permissionDeniedForever,
-        message:
-            'Permissão de localização bloqueada. Ative nas configurações do aparelho.',
-      );
-    }
-
     Position? position;
-    try {
-      position = await Geolocator.getCurrentPosition(
-        locationSettings: const LocationSettings(
-          accuracy: LocationAccuracy.best,
-          timeLimit: Duration(seconds: 15),
-        ),
-      );
-    } on TimeoutException {
-      position = await Geolocator.getLastKnownPosition();
-    } catch (_) {
-      position = await Geolocator.getLastKnownPosition();
-    }
 
-    if (position == null) {
-      throw const LocationException(
-        code: LocationErrorCode.positionUnavailable,
-        message:
-            'Não foi possível obter sua posição atual pelo GPS. Tente novamente em um local aberto.',
-      );
+    if (kIsWeb) {
+      // No navegador, `navigator.geolocation.getCurrentPosition()` já respeita
+      // a permissão habilitada e solicita ao usuário se ainda estiver em "prompt".
+      // Evita `checkPermission()` (que retorna `unableToDetermine` em vários browsers)
+      // e evita `getLastKnownPosition()` (não suportado na Web).
+      try {
+        position = await Geolocator.getCurrentPosition(
+          locationSettings: const LocationSettings(
+            accuracy: LocationAccuracy.medium,
+            timeLimit: Duration(seconds: 20),
+          ),
+        );
+      } on PermissionDeniedException {
+        throw const LocationException(
+          code: LocationErrorCode.permissionDeniedForever,
+          message:
+              'Permissão de localização bloqueada no navegador. Libere o acesso à localização no ícone de cadeado da barra de endereços e tente novamente.',
+        );
+      } on LocationServiceDisabledException {
+        throw const LocationException(
+          code: LocationErrorCode.serviceDisabled,
+          message:
+              'Geolocalização indisponível no navegador. Verifique se o site está em HTTPS e se a localização do sistema está ativada.',
+        );
+      } on TimeoutException {
+        throw const LocationException(
+          code: LocationErrorCode.positionUnavailable,
+          message:
+              'Tempo esgotado ao obter localização no navegador. Tente novamente ou pesquise o endereço abaixo.',
+        );
+      } catch (_) {
+        throw const LocationException(
+          code: LocationErrorCode.positionUnavailable,
+          message:
+              'Não foi possível obter sua localização no navegador. Verifique se o site está em HTTPS e com permissão liberada.',
+        );
+      }
+    } else {
+      final serviceEnabled = await Geolocator.isLocationServiceEnabled();
+      if (!serviceEnabled) {
+        throw const LocationException(
+          code: LocationErrorCode.serviceDisabled,
+          message: 'A localização (GPS) do aparelho está desativada.',
+        );
+      }
+
+      var permission = await Geolocator.checkPermission();
+      if (permission == LocationPermission.denied &&
+          requestPermissionIfNeeded) {
+        permission = await Geolocator.requestPermission();
+      }
+
+      if (permission == LocationPermission.denied) {
+        throw const LocationException(
+          code: LocationErrorCode.permissionDenied,
+          message: 'Permissão de localização negada.',
+        );
+      }
+
+      if (permission == LocationPermission.deniedForever) {
+        throw const LocationException(
+          code: LocationErrorCode.permissionDeniedForever,
+          message:
+              'Permissão de localização bloqueada. Ative nas configurações do aparelho.',
+        );
+      }
+
+      try {
+        position = await Geolocator.getCurrentPosition(
+          locationSettings: const LocationSettings(
+            accuracy: LocationAccuracy.best,
+            timeLimit: Duration(seconds: 15),
+          ),
+        );
+      } on TimeoutException {
+        position = await Geolocator.getLastKnownPosition();
+      } catch (_) {
+        position = await Geolocator.getLastKnownPosition();
+      }
+
+      if (position == null) {
+        throw const LocationException(
+          code: LocationErrorCode.positionUnavailable,
+          message:
+              'Não foi possível obter sua posição atual pelo GPS. Tente novamente em um local aberto.',
+        );
+      }
     }
 
     final lat = position.latitude;
