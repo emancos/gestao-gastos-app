@@ -112,6 +112,7 @@ class PersonalExpensesTab extends ConsumerStatefulWidget {
 
 class _PersonalExpensesTabState extends ConsumerState<PersonalExpensesTab> {
   final _searchController = TextEditingController();
+  final _searchFocusNode = FocusNode();
   String _searchQuery = '';
   String? _selectedMonthKey;
   bool _showMonthDrawer = false;
@@ -121,6 +122,7 @@ class _PersonalExpensesTabState extends ConsumerState<PersonalExpensesTab> {
   @override
   void dispose() {
     _searchController.dispose();
+    _searchFocusNode.dispose();
     super.dispose();
   }
 
@@ -308,11 +310,43 @@ class _PersonalExpensesTabState extends ConsumerState<PersonalExpensesTab> {
         return Center(
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 720),
-            child: ListView(
-              padding: const EdgeInsets.fromLTRB(16, 12, 16, 96),
+            child: Column(
               children: [
-                // ── Seletor de Mês estilo Dashboard ──
-                if (!isSearching) ...[
+                // ── Barra de Pesquisa fixa no topo (não perde foco nem pula ao digitar) ──
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+                  child: TextField(
+                    key: const ValueKey('personal_expenses_search_field'),
+                    controller: _searchController,
+                    focusNode: _searchFocusNode,
+                    textInputAction: TextInputAction.search,
+                    onChanged: (value) => setState(() => _searchQuery = value),
+                    decoration: InputDecoration(
+                      hintText:
+                          'Buscar em todos os meses (título, cartão, local)...',
+                      prefixIcon: const Icon(Icons.search_rounded, size: 20),
+                      isDense: true,
+                      suffixIcon: _searchQuery.isNotEmpty
+                          ? IconButton(
+                              tooltip: 'Limpar busca',
+                              icon: const Icon(Icons.close, size: 18),
+                              onPressed: () {
+                                _searchController.clear();
+                                setState(() => _searchQuery = '');
+                              },
+                            )
+                          : null,
+                    ),
+                  ),
+                ),
+                Expanded(
+                  child: ListView(
+                    keyboardDismissBehavior:
+                        ScrollViewKeyboardDismissBehavior.onDrag,
+                    padding: const EdgeInsets.fromLTRB(16, 4, 16, 96),
+                    children: [
+                      // ── Seletor de Mês estilo Dashboard ──
+                      if (!isSearching) ...[
                   Card(
                     clipBehavior: Clip.antiAlias,
                     child: Column(
@@ -603,28 +637,6 @@ class _PersonalExpensesTabState extends ConsumerState<PersonalExpensesTab> {
                   const SizedBox(height: 12),
                 ],
 
-                // ── Barra de Pesquisa (busca em todos os meses) ──
-                TextField(
-                  controller: _searchController,
-                  onChanged: (value) => setState(() => _searchQuery = value),
-                  decoration: InputDecoration(
-                    hintText: 'Buscar em todos os meses (título, cartão, local)...',
-                    prefixIcon: const Icon(Icons.search_rounded, size: 20),
-                    isDense: true,
-                    suffixIcon: _searchQuery.isNotEmpty
-                        ? IconButton(
-                            tooltip: 'Limpar busca',
-                            icon: const Icon(Icons.close, size: 18),
-                            onPressed: () {
-                              _searchController.clear();
-                              setState(() => _searchQuery = '');
-                            },
-                          )
-                        : null,
-                  ),
-                ),
-                const SizedBox(height: 10),
-
                 // ── Modo Pesquisa Multi-Mês ──
                 if (isSearching) ...[
                   SingleChildScrollView(
@@ -898,6 +910,9 @@ class _PersonalExpensesTabState extends ConsumerState<PersonalExpensesTab> {
                       ),
                     ),
                 ],
+                    ],
+                  ),
+                ),
               ],
             ),
           ),
