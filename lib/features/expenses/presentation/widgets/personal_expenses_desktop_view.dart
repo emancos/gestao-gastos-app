@@ -308,21 +308,28 @@ class _PersonalExpensesDesktopViewState
                                       itemCount: list.length,
                                       separatorBuilder: (_, _) => Divider(
                                         height: 1,
-                                        color: theme.colorScheme.outlineVariant
-                                            .withValues(alpha: 0.6),
+                                        color: AppTheme.stripeDividerColor(
+                                          theme.brightness,
+                                        ),
                                       ),
                                       itemBuilder: (context, index) {
                                         final exp = list[index];
                                         final isSelected =
                                             selected?.id == exp.id;
+                                        final statusBorderColor =
+                                            AppTheme.expenseStatusBorderColor(
+                                              isPaid: exp.isPaid,
+                                              isInstallment: exp.isInstallment,
+                                              brightness: theme.brightness,
+                                            );
                                         final rowBg = isSelected
                                             ? theme.colorScheme.primary
-                                                  .withValues(alpha: 0.12)
+                                                  .withValues(alpha: 0.16)
                                             : (index.isOdd
                                                   ? AppTheme.stripeColor(
                                                       theme.brightness,
-                                                    ).withValues(alpha: 0.45)
-                                                  : Colors.transparent);
+                                                    )
+                                                  : theme.colorScheme.surface);
 
                                         return Material(
                                           color: rowBg,
@@ -330,11 +337,21 @@ class _PersonalExpensesDesktopViewState
                                             onTap: () => setState(
                                               () => _selectedExpenseId = exp.id,
                                             ),
-                                            child: Padding(
+                                            child: Container(
+                                              decoration: BoxDecoration(
+                                                border: Border(
+                                                  left: BorderSide(
+                                                    color: statusBorderColor,
+                                                    width: 4,
+                                                  ),
+                                                ),
+                                              ),
                                               padding:
-                                                  const EdgeInsets.symmetric(
-                                                    horizontal: 14,
-                                                    vertical: 10,
+                                                  const EdgeInsets.fromLTRB(
+                                                    10,
+                                                    10,
+                                                    14,
+                                                    10,
                                                   ),
                                               child: Row(
                                                 children: [
@@ -371,46 +388,81 @@ class _PersonalExpensesDesktopViewState
                                                   ),
                                                   Expanded(
                                                     flex: 4,
-                                                    child: Column(
-                                                      crossAxisAlignment:
-                                                          CrossAxisAlignment
-                                                              .start,
-                                                      mainAxisSize:
-                                                          MainAxisSize.min,
+                                                    child: Row(
                                                       children: [
-                                                        Text(
-                                                          exp.title,
-                                                          maxLines: 1,
-                                                          overflow: TextOverflow
-                                                              .ellipsis,
-                                                          style: theme
-                                                              .textTheme
-                                                              .bodyMedium
-                                                              ?.copyWith(
-                                                                fontWeight:
-                                                                    FontWeight
-                                                                        .w700,
+                                                        Container(
+                                                          width: 32,
+                                                          height: 32,
+                                                          decoration:
+                                                              BoxDecoration(
+                                                                color: statusBorderColor
+                                                                    .withValues(
+                                                                      alpha:
+                                                                          isDark
+                                                                          ? 0.22
+                                                                          : 0.15,
+                                                                    ),
+                                                                borderRadius:
+                                                                    BorderRadius.circular(
+                                                                      9,
+                                                                    ),
                                                               ),
-                                                        ),
-                                                        if (exp.isInstallment)
-                                                          Text(
-                                                            'Parcela ${exp.installmentLabel}',
-                                                            maxLines: 1,
-                                                            overflow:
-                                                                TextOverflow
-                                                                    .ellipsis,
-                                                            style: theme
-                                                                .textTheme
-                                                                .labelSmall
-                                                                ?.copyWith(
-                                                                  color: theme
-                                                                      .colorScheme
-                                                                      .primary,
-                                                                  fontWeight:
-                                                                      FontWeight
-                                                                          .w700,
-                                                                ),
+                                                          child: Icon(
+                                                            exp.categoryIcon,
+                                                            size: 16,
+                                                            color:
+                                                                statusBorderColor,
                                                           ),
+                                                        ),
+                                                        const SizedBox(
+                                                          width: 10,
+                                                        ),
+                                                        Expanded(
+                                                          child: Column(
+                                                            crossAxisAlignment:
+                                                                CrossAxisAlignment
+                                                                    .start,
+                                                            mainAxisSize:
+                                                                MainAxisSize
+                                                                    .min,
+                                                            children: [
+                                                              Text(
+                                                                exp.title,
+                                                                maxLines: 1,
+                                                                overflow:
+                                                                    TextOverflow
+                                                                        .ellipsis,
+                                                                style: theme
+                                                                    .textTheme
+                                                                    .bodyMedium
+                                                                    ?.copyWith(
+                                                                      fontWeight:
+                                                                          FontWeight
+                                                                              .w700,
+                                                                    ),
+                                                              ),
+                                                              if (exp
+                                                                  .isInstallment)
+                                                                Text(
+                                                                  'Parcela ${exp.installmentLabel}',
+                                                                  maxLines: 1,
+                                                                  overflow:
+                                                                      TextOverflow
+                                                                          .ellipsis,
+                                                                  style: theme
+                                                                      .textTheme
+                                                                      .labelSmall
+                                                                      ?.copyWith(
+                                                                        color: theme
+                                                                            .colorScheme
+                                                                            .primary,
+                                                                        fontWeight:
+                                                                            FontWeight.w700,
+                                                                      ),
+                                                                ),
+                                                            ],
+                                                          ),
+                                                        ),
                                                       ],
                                                     ),
                                                   ),
@@ -493,26 +545,48 @@ class _PersonalExpensesDesktopViewState
                                                   const SizedBox(width: 8),
                                                   SizedBox(
                                                     width: 108,
-                                                    child: FittedBox(
-                                                      fit: BoxFit.scaleDown,
+                                                    child: Align(
                                                       alignment:
                                                           Alignment.centerRight,
-                                                      child: Text(
-                                                        CurrencyUtils.formatCents(
-                                                          exp.totalAmountInCents,
-                                                        ),
-                                                        maxLines: 1,
-                                                        style: theme
-                                                            .textTheme
-                                                            .bodyMedium
-                                                            ?.copyWith(
-                                                              fontWeight:
-                                                                  FontWeight
-                                                                      .w800,
-                                                              fontFeatures: const [
-                                                                FontFeature.tabularFigures(),
-                                                              ],
+                                                      child: Container(
+                                                        padding:
+                                                            const EdgeInsets.symmetric(
+                                                              horizontal: 8,
+                                                              vertical: 4,
                                                             ),
+                                                        decoration: BoxDecoration(
+                                                          color:
+                                                              AppTheme.amountPillColor(
+                                                                theme
+                                                                    .brightness,
+                                                              ),
+                                                          borderRadius:
+                                                              BorderRadius.circular(
+                                                                8,
+                                                              ),
+                                                        ),
+                                                        child: FittedBox(
+                                                          fit: BoxFit.scaleDown,
+                                                          alignment: Alignment
+                                                              .centerRight,
+                                                          child: Text(
+                                                            CurrencyUtils.formatCents(
+                                                              exp.totalAmountInCents,
+                                                            ),
+                                                            maxLines: 1,
+                                                            style: theme
+                                                                .textTheme
+                                                                .bodyMedium
+                                                                ?.copyWith(
+                                                                  fontWeight:
+                                                                      FontWeight
+                                                                          .w800,
+                                                                  fontFeatures: const [
+                                                                    FontFeature.tabularFigures(),
+                                                                  ],
+                                                                ),
+                                                          ),
+                                                        ),
                                                       ),
                                                     ),
                                                   ),

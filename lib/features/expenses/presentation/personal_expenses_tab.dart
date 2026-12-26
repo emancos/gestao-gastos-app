@@ -972,8 +972,9 @@ class _PersonalExpensesTabState extends ConsumerState<PersonalExpensesTab> {
                             if (i > 0)
                               Divider(
                                 height: 1,
-                                color: theme.colorScheme.outlineVariant
-                                    .withValues(alpha: 0.65),
+                                color: AppTheme.stripeDividerColor(
+                                  theme.brightness,
+                                ),
                               ),
                             _ExpenseStripeRow(
                               expense: visibleMonthExpenses[i],
@@ -1064,12 +1065,23 @@ class _ExpenseStripeRow extends StatelessWidget {
       if (expense.paymentMethodName != null) expense.paymentMethodName!,
     ].join(' • ');
 
+    final statusBorderColor = AppTheme.expenseStatusBorderColor(
+      isPaid: expense.isPaid,
+      isInstallment: expense.isInstallment,
+      brightness: theme.brightness,
+    );
+
     return Material(
       color: rowBgColor,
       child: InkWell(
         onTap: onView,
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(10, 11, 6, 11),
+        child: Container(
+          decoration: BoxDecoration(
+            border: Border(
+              left: BorderSide(color: statusBorderColor, width: 4),
+            ),
+          ),
+          padding: const EdgeInsets.fromLTRB(8, 11, 6, 11),
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -1116,17 +1128,15 @@ class _ExpenseStripeRow extends StatelessWidget {
                 width: 36,
                 height: 36,
                 decoration: BoxDecoration(
-                  color: isStriped
-                      ? theme.colorScheme.surface
-                      : theme.colorScheme.surfaceContainerHigh,
-                  borderRadius: BorderRadius.circular(11),
+                  color: statusBorderColor.withValues(
+                    alpha: isDark ? 0.22 : 0.15,
+                  ),
+                  borderRadius: BorderRadius.circular(10),
                 ),
                 child: Icon(
                   expense.categoryIcon,
                   size: 18,
-                  color: expense.isPaid
-                      ? theme.colorScheme.primary.withValues(alpha: 0.55)
-                      : theme.colorScheme.primary,
+                  color: statusBorderColor,
                 ),
               ),
               const SizedBox(width: 10),
@@ -1155,17 +1165,31 @@ class _ExpenseStripeRow extends StatelessWidget {
                           ),
                         ),
                         const SizedBox(width: 8),
-                        Text(
-                          CurrencyUtils.formatCents(expense.totalAmountInCents),
-                          maxLines: 1,
-                          style: theme.textTheme.bodyMedium?.copyWith(
-                            fontWeight: FontWeight.w800,
-                            fontFeatures: const [FontFeature.tabularFigures()],
-                            color: expense.isPaid
-                                ? theme.colorScheme.onSurface.withValues(
-                                    alpha: 0.6,
-                                  )
-                                : theme.colorScheme.onSurface,
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 3,
+                          ),
+                          decoration: BoxDecoration(
+                            color: AppTheme.amountPillColor(theme.brightness),
+                            borderRadius: BorderRadius.circular(8),
+                          ),
+                          child: Text(
+                            CurrencyUtils.formatCents(
+                              expense.totalAmountInCents,
+                            ),
+                            maxLines: 1,
+                            style: theme.textTheme.bodyMedium?.copyWith(
+                              fontWeight: FontWeight.w800,
+                              fontFeatures: const [
+                                FontFeature.tabularFigures(),
+                              ],
+                              color: expense.isPaid
+                                  ? theme.colorScheme.onSurface.withValues(
+                                      alpha: 0.6,
+                                    )
+                                  : theme.colorScheme.onSurface,
+                            ),
                           ),
                         ),
                       ],

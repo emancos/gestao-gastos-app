@@ -40,11 +40,43 @@ class AppTheme {
   static const Color _primaryBlueLight = Color(0xFF1D4ED8);
   static const Color _primaryBlueDark = Color(0xFF3B82F6);
 
-  /// Cor de destaque alternada (efeito zebra/striped) para listas de despesas e meses.
+  /// Cor de destaque alternada (efeito zebra/striped forte — Opção D Ledger)
+  /// para listas de despesas, faturas e meses.
   static Color stripeColor(Brightness brightness) {
     return brightness == Brightness.dark
-        ? const Color(0xFF1B2E52)
-        : const Color(0xFFE3ECFA);
+        ? const Color(0xFF1C2C4D)
+        : const Color(0xFFDCE6F7);
+  }
+
+  /// Cor de divisória entre linhas striped com contraste nítido.
+  static Color stripeDividerColor(Brightness brightness) {
+    return brightness == Brightness.dark
+        ? const Color(0xFF2C4068)
+        : const Color(0xFFC2D1EC);
+  }
+
+  /// Fundo da pílula de destaque do valor (estilo Ledger / Extrato Bancário).
+  static Color amountPillColor(Brightness brightness) {
+    return brightness == Brightness.dark
+        ? const Color(0x1CF8FAFC)
+        : const Color(0x140F172A);
+  }
+
+  /// Cor da borda lateral esquerda (4px) indicando status da despesa:
+  /// Verde = Paga, Azul = Parcelada em aberto, Âmbar = Em aberto.
+  static Color expenseStatusBorderColor({
+    required bool isPaid,
+    required bool isInstallment,
+    required Brightness brightness,
+  }) {
+    final isDark = brightness == Brightness.dark;
+    if (isPaid) {
+      return isDark ? const Color(0xFF34D399) : const Color(0xFF10B981);
+    }
+    if (isInstallment) {
+      return isDark ? const Color(0xFF60A5FA) : const Color(0xFF2563EB);
+    }
+    return isDark ? const Color(0xFFFBBF24) : const Color(0xFFF59E0B);
   }
 
   /// Gradiente oficial da marca ContaCerta (usado no Hero Card e cabeçalhos).

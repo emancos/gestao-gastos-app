@@ -600,17 +600,24 @@ class GroupDetailScreen extends ConsumerWidget {
                         if (i > 0)
                           Divider(
                             height: 1,
-                            color: theme.colorScheme.outlineVariant.withValues(
-                              alpha: 0.65,
+                            color: AppTheme.stripeDividerColor(
+                              theme.brightness,
                             ),
                           ),
                         Builder(
                           builder: (context) {
                             final expense = expenses[i];
                             final isStriped = i.isOdd;
+                            final isDark = theme.brightness == Brightness.dark;
                             final rowBgColor = isStriped
                                 ? AppTheme.stripeColor(theme.brightness)
                                 : theme.colorScheme.surface;
+                            final statusBorderColor =
+                                AppTheme.expenseStatusBorderColor(
+                                  isPaid: expense.isPaid,
+                                  isInstallment: expense.isInstallment,
+                                  brightness: theme.brightness,
+                                );
                             final payerName = group.memberName(
                               expense.paidByUserId,
                             );
@@ -634,9 +641,17 @@ class GroupDetailScreen extends ConsumerWidget {
                                     group: group,
                                   ),
                                 ),
-                                child: Padding(
+                                child: Container(
+                                  decoration: BoxDecoration(
+                                    border: Border(
+                                      left: BorderSide(
+                                        color: statusBorderColor,
+                                        width: 4,
+                                      ),
+                                    ),
+                                  ),
                                   padding: const EdgeInsets.fromLTRB(
-                                    14,
+                                    10,
                                     12,
                                     6,
                                     12,
@@ -645,16 +660,21 @@ class GroupDetailScreen extends ConsumerWidget {
                                     crossAxisAlignment:
                                         CrossAxisAlignment.start,
                                     children: [
-                                      CircleAvatar(
-                                        radius: 20,
-                                        backgroundColor:
-                                            theme.colorScheme.primaryContainer,
-                                        foregroundColor: theme
-                                            .colorScheme
-                                            .onPrimaryContainer,
+                                      Container(
+                                        width: 38,
+                                        height: 38,
+                                        decoration: BoxDecoration(
+                                          color: statusBorderColor.withValues(
+                                            alpha: isDark ? 0.22 : 0.15,
+                                          ),
+                                          borderRadius: BorderRadius.circular(
+                                            10,
+                                          ),
+                                        ),
                                         child: Icon(
                                           expense.categoryIcon,
                                           size: 20,
+                                          color: statusBorderColor,
                                         ),
                                       ),
                                       const SizedBox(width: 12),
@@ -715,21 +735,39 @@ class GroupDetailScreen extends ConsumerWidget {
                                                     ),
                                                   ),
                                                 const SizedBox(width: 8),
-                                                Text(
-                                                  CurrencyUtils.formatCents(
-                                                    expense.totalAmountInCents,
-                                                  ),
-                                                  maxLines: 1,
-                                                  style: theme
-                                                      .textTheme
-                                                      .bodyMedium
-                                                      ?.copyWith(
-                                                        fontWeight:
-                                                            FontWeight.w800,
-                                                        fontFeatures: const [
-                                                          FontFeature.tabularFigures(),
-                                                        ],
+                                                Container(
+                                                  padding:
+                                                      const EdgeInsets.symmetric(
+                                                        horizontal: 8,
+                                                        vertical: 3,
                                                       ),
+                                                  decoration: BoxDecoration(
+                                                    color:
+                                                        AppTheme.amountPillColor(
+                                                          theme.brightness,
+                                                        ),
+                                                    borderRadius:
+                                                        BorderRadius.circular(
+                                                          8,
+                                                        ),
+                                                  ),
+                                                  child: Text(
+                                                    CurrencyUtils.formatCents(
+                                                      expense
+                                                          .totalAmountInCents,
+                                                    ),
+                                                    maxLines: 1,
+                                                    style: theme
+                                                        .textTheme
+                                                        .bodyMedium
+                                                        ?.copyWith(
+                                                          fontWeight:
+                                                              FontWeight.w800,
+                                                          fontFeatures: const [
+                                                            FontFeature.tabularFigures(),
+                                                          ],
+                                                        ),
+                                                  ),
                                                 ),
                                               ],
                                             ),
