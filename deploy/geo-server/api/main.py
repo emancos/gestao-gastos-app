@@ -9,6 +9,7 @@ import asyncpg
 import httpx
 import redis.asyncio as aioredis
 from fastapi import FastAPI, Header, HTTPException, Query
+from fastapi.middleware.cors import CORSMiddleware
 
 GEO_DB_HOST = os.environ.get("GEO_DB_HOST", "geo-postgis")
 GEO_DB_PORT = int(os.environ.get("GEO_DB_PORT", "5432"))
@@ -17,6 +18,11 @@ GEO_DB_USER = os.environ.get("GEO_DB_USER", "geo_user")
 GEO_DB_PASSWORD = os.environ.get("GEO_DB_PASSWORD", "")
 PHOTON_URL = os.environ.get("PHOTON_URL", "http://geo-photon:2322")
 GEO_API_KEY = os.environ.get("GEO_API_KEY", "").strip()
+CORS_ORIGINS = [
+    o.strip()
+    for o in os.environ.get("CORS_ORIGINS", "*").split(",")
+    if o.strip()
+]
 REDIS_URL = os.environ.get("REDIS_URL", "").strip()
 CACHE_TTL_SECONDS = int(os.environ.get("CACHE_TTL_SECONDS", "86400"))
 
@@ -63,6 +69,14 @@ async def lifespan(_: FastAPI):
 
 
 app = FastAPI(title="ContaCerta Geo API (Overture + OSM)", lifespan=lifespan)
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=CORS_ORIGINS or ["*"],
+    allow_credentials=False,
+    allow_methods=["GET", "OPTIONS"],
+    allow_headers=["X-Api-Key", "Content-Type", "Accept"],
+)
 
 
 def _verify_api_key(x_api_key: str | None) -> None:

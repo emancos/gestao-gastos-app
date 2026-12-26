@@ -1,0 +1,17 @@
+services:
+  contacerta-web:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: contacerta-web
+    restart: unless-stopped
+    ports:
+      # Exposto no host para acesso via Nginx Proxy Manager (ex.: 172.27.0.1:8095)
+      - "${WEB_BIND_ADDR:-0.0.0.0}:${WEB_PORT:-8095}:80"
+    mem_limit: 64m
+    cpus: "0.25"
+    read_only: true
+    tmpfs:
+      - /var/cache/nginx
+      - /var/run
+      - /tmp
