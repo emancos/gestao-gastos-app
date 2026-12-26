@@ -2,6 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../../core/ui/web_desktop_helpers.dart';
 import '../../auth/presentation/auth_providers.dart';
 import '../data/group_repository.dart';
 import 'group_providers.dart';
@@ -59,7 +60,11 @@ class GroupsTab extends ConsumerWidget {
           );
 
       if (context.mounted) {
-        context.push('/groups/$groupId');
+        if (isWebDesktopLayout(context)) {
+      context.go('/groups/$groupId');
+    } else {
+      context.push('/groups/$groupId');
+    }
       }
     } on GroupActionException catch (e) {
       if (context.mounted) {
@@ -143,7 +148,13 @@ class GroupsTab extends ConsumerWidget {
                       child: Card(
                         clipBehavior: Clip.antiAlias,
                         child: InkWell(
-                          onTap: () => context.push('/groups/${group.id}'),
+                          onTap: () {
+                            if (isWebDesktopLayout(context)) {
+                              context.go('/groups/${group.id}');
+                            } else {
+                              context.push('/groups/${group.id}');
+                            }
+                          },
                           child: Padding(
                             padding: const EdgeInsets.all(16),
                             child: Column(
@@ -315,7 +326,11 @@ class _CreateGroupSheetState extends ConsumerState<CreateGroupSheet> {
         );
 
     Navigator.pop(context);
-    context.push('/groups/$groupId');
+    if (isWebDesktopLayout(context)) {
+      context.go('/groups/$groupId');
+    } else {
+      context.push('/groups/$groupId');
+    }
   }
 
   @override

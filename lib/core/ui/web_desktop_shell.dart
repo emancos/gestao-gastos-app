@@ -310,14 +310,16 @@ class WebDesktopShell extends ConsumerWidget {
                         ),
                       ),
                     ),
-                    _ShellNavItem(
-                      icon: Icons.settings_outlined,
-                      selectedIcon: Icons.settings_rounded,
-                      label: 'Configurações',
-                      selected: isSettingsRoute,
-                      onTap: () => context.go('/settings'),
-                    ),
-                    const SizedBox(height: 4),
+                    if (!kIsWeb) ...[
+                      _ShellNavItem(
+                        icon: Icons.settings_outlined,
+                        selectedIcon: Icons.settings_rounded,
+                        label: 'Configurações',
+                        selected: isSettingsRoute,
+                        onTap: () => context.go('/settings'),
+                      ),
+                      const SizedBox(height: 4),
+                    ],
                     _ShellNavItem(
                       icon: Icons.cloud_sync_outlined,
                       selectedIcon: Icons.cloud_sync_rounded,
@@ -325,6 +327,16 @@ class WebDesktopShell extends ConsumerWidget {
                       selected: isBackupRoute,
                       onTap: () => context.go('/google-drive-backup'),
                     ),
+                    if (kIsWeb) ...[
+                      const SizedBox(height: 4),
+                      _ShellNavItem(
+                        icon: Icons.verified_user_outlined,
+                        selectedIcon: Icons.verified_user_rounded,
+                        label: 'Criptografia do Cofre',
+                        selected: location.startsWith('/vault-settings'),
+                        onTap: () => context.go('/vault-settings'),
+                      ),
+                    ],
 
                     const Spacer(),
 

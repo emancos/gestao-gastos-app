@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../../core/backup/auto_backup_scheduler.dart';
 import '../../../core/backup/google_drive_backup_service.dart';
 import '../../../core/theme/app_theme.dart';
+import '../../../core/ui/web_desktop_helpers.dart';
 
 final googleDriveBackupServiceProvider = Provider<GoogleDriveBackupService>((
   ref,
@@ -229,7 +230,9 @@ class _GoogleDriveBackupScreenState
     final effectiveLastBackup = _metadata?.modifiedTime ?? autoSettings.lastBackupAt;
 
     return Scaffold(
-      appBar: AppBar(title: const Text('Backup no Google Drive')),
+      appBar: isWebDesktopLayout(context)
+          ? null
+          : AppBar(title: const Text('Backup no Google Drive')),
       body: Center(
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 720),
