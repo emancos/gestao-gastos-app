@@ -123,6 +123,10 @@ class AuthRepository {
 
         final credential = GoogleAuthProvider.credential(idToken: idToken);
         userCredential = await _auth.signInWithCredential(credential);
+        WebDriveTokenCache.instance.saveAccount(
+          googleUser,
+          uid: userCredential.user?.uid,
+        );
       }
 
       final user = userCredential.user;

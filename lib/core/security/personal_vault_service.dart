@@ -455,14 +455,13 @@ class VaultDriveKeyService {
   final http.Client _http;
 
   Future<String> _authorizeDrive({bool silent = false}) async {
+    final current = _auth.currentUser;
+    final cached = WebDriveTokenCache.instance.getValidToken(uid: current?.uid);
+    if (cached != null) {
+      return cached;
+    }
+
     if (kIsWeb) {
-      final current = _auth.currentUser;
-      final cached = WebDriveTokenCache.instance.getValidToken(
-        uid: current?.uid,
-      );
-      if (cached != null) {
-        return cached;
-      }
       if (silent) {
         throw const VaultException(
           'Toque em "Desbloquear com Google Drive" para autorizar no navegador.',
@@ -503,8 +502,9 @@ class VaultDriveKeyService {
     }
 
     try {
-      var account = await GoogleSignIn.instance
-          .attemptLightweightAuthentication();
+      var account =
+          WebDriveTokenCache.instance.getAccount(uid: current?.uid) ??
+          await GoogleSignIn.instance.attemptLightweightAuthentication();
       if (account == null) {
         if (silent) {
           throw const VaultException('Sessão Google precisa ser autenticada.');
@@ -527,6 +527,12 @@ class VaultDriveKeyService {
           'Não foi possível obter token do Google Drive.',
         );
       }
+      WebDriveTokenCache.instance.save(
+        token: authz.accessToken,
+        uid: current?.uid,
+        email: account.email,
+        account: account,
+      );
       return authz.accessToken;
     } on GoogleSignInException catch (e) {
       if (e.code == GoogleSignInExceptionCode.canceled) {

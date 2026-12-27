@@ -131,17 +131,18 @@ class GoogleDriveBackupService {
   Future<({String accessToken, String? email})> _authorizeDrive({
     bool silent = false,
   }) async {
-    if (kIsWeb) {
-      final currentUser = _auth.currentUser;
-      final cached = WebDriveTokenCache.instance.getValidToken(
-        uid: currentUser?.uid,
+    final currentUser = _auth.currentUser;
+    final cached = WebDriveTokenCache.instance.getValidToken(
+      uid: currentUser?.uid,
+    );
+    if (cached != null) {
+      return (
+        accessToken: cached,
+        email: WebDriveTokenCache.instance.cachedEmail ?? currentUser?.email,
       );
-      if (cached != null) {
-        return (
-          accessToken: cached,
-          email: WebDriveTokenCache.instance.cachedEmail ?? currentUser?.email,
-        );
-      }
+    }
+
+    if (kIsWeb) {
       if (silent) {
         throw const DriveBackupException(
           'Backup silencioso em segundo plano não disponível no navegador.',
@@ -186,8 +187,9 @@ class GoogleDriveBackupService {
     }
 
     try {
-      GoogleSignInAccount? account = await GoogleSignIn.instance
-          .attemptLightweightAuthentication();
+      GoogleSignInAccount? account =
+          WebDriveTokenCache.instance.getAccount(uid: currentUser?.uid) ??
+          await GoogleSignIn.instance.attemptLightweightAuthentication();
       if (account == null) {
         if (silent) {
           throw const DriveBackupException(
@@ -216,6 +218,13 @@ class GoogleDriveBackupService {
           'Não foi possível obter permissão de acesso ao Google Drive.',
         );
       }
+
+      WebDriveTokenCache.instance.save(
+        token: authz.accessToken,
+        uid: currentUser?.uid,
+        email: account.email,
+        account: account,
+      );
 
       return (accessToken: authz.accessToken, email: account.email);
     } on GoogleSignInException catch (e) {
