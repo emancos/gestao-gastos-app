@@ -7,6 +7,7 @@ import '../../features/auth/presentation/auth_providers.dart';
 import '../../features/groups/presentation/groups_tab.dart';
 import '../../features/settings/presentation/local_settings_providers.dart';
 import '../config/app_info.dart';
+import '../security/personal_vault_service.dart';
 import '../storage/receipt_providers.dart';
 import '../theme/app_theme.dart';
 import 'web_desktop_helpers.dart';
@@ -312,16 +313,14 @@ class WebDesktopShell extends ConsumerWidget {
                         ),
                       ),
                     ),
-                    if (!kIsWeb) ...[
-                      _ShellNavItem(
-                        icon: Icons.settings_outlined,
-                        selectedIcon: Icons.settings_rounded,
-                        label: 'Configurações',
-                        selected: isSettingsRoute,
-                        onTap: () => context.go('/settings'),
-                      ),
-                      const SizedBox(height: 4),
-                    ],
+                    _ShellNavItem(
+                      icon: Icons.settings_outlined,
+                      selectedIcon: Icons.settings_rounded,
+                      label: 'Configurações',
+                      selected: isSettingsRoute,
+                      onTap: () => context.go('/settings'),
+                    ),
+                    const SizedBox(height: 4),
                     _ShellNavItem(
                       icon: Icons.cloud_sync_outlined,
                       selectedIcon: Icons.cloud_sync_rounded,
@@ -503,6 +502,21 @@ class WebDesktopShell extends ConsumerWidget {
                           overflow: TextOverflow.ellipsis,
                         ),
                       ),
+                      if (kIsWeb) ...[
+                        const SizedBox(width: 8),
+                        OutlinedButton.icon(
+                          onPressed: () async {
+                            PersonalVaultSession.instance.lock();
+                            await ref.read(authRepositoryProvider).signOut();
+                          },
+                          icon: const Icon(Icons.logout_rounded, size: 17),
+                          label: const Text(
+                            'Sair',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                      ],
                     ],
                   ),
                 ),

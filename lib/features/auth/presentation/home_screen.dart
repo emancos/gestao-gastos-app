@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../../core/backup/auto_backup_scheduler.dart';
 import '../../../core/config/app_info.dart';
 import '../../../core/location/location_providers.dart';
+import '../../../core/security/personal_vault_service.dart';
 import '../../../core/storage/receipt_providers.dart';
 import '../../../core/ui/web_desktop_helpers.dart';
 import '../../../core/ui/web_desktop_shell.dart';
@@ -141,11 +142,19 @@ class HomeScreen extends ConsumerWidget {
             onPressed: () =>
                 ref.read(localSettingsProvider.notifier).toggleHideValues(),
           ),
-          if (!kIsWeb)
+          IconButton(
+            tooltip: 'Configurações',
+            icon: const Icon(Icons.settings_outlined),
+            onPressed: () => context.push('/settings'),
+          ),
+          if (kIsWeb)
             IconButton(
-              tooltip: 'Configurações',
-              icon: const Icon(Icons.settings_outlined),
-              onPressed: () => context.push('/settings'),
+              tooltip: 'Sair',
+              icon: const Icon(Icons.logout_rounded),
+              onPressed: () async {
+                PersonalVaultSession.instance.lock();
+                await ref.read(authRepositoryProvider).signOut();
+              },
             ),
           const SizedBox(width: 4),
         ],
