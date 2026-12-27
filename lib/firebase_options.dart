@@ -45,7 +45,7 @@ class DefaultFirebaseOptions {
     appId: '1:755893397023:web:9752adf1b921ebc4d8d72a',
     messagingSenderId: '755893397023',
     projectId: 'gestao-de-contas-app',
-    authDomain: 'gestao-de-contas-app.firebaseapp.com',
+    authDomain: 'contacerta.integrasistemas.tec.br',
     storageBucket: 'gestao-de-contas-app.firebasestorage.app',
   );
 
@@ -82,7 +82,7 @@ class DefaultFirebaseOptions {
     appId: '1:755893397023:web:3830ed12b2f85252d8d72a',
     messagingSenderId: '755893397023',
     projectId: 'gestao-de-contas-app',
-    authDomain: 'gestao-de-contas-app.firebaseapp.com',
+    authDomain: 'contacerta.integrasistemas.tec.br',
     storageBucket: 'gestao-de-contas-app.firebasestorage.app',
   );
 }

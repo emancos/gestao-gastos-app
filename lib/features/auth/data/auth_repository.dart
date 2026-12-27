@@ -3,6 +3,8 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:google_sign_in/google_sign_in.dart';
 
+import '../../../core/security/web_drive_token_cache.dart';
+
 import '../../../core/security/personal_vault_service.dart';
 import '../domain/app_user.dart';
 
@@ -95,8 +97,19 @@ class AuthRepository {
       UserCredential userCredential;
 
       if (kIsWeb) {
-        final provider = GoogleAuthProvider();
+        final provider = GoogleAuthProvider()
+          ..addScope(WebDriveTokenCache.driveAppDataScope);
         userCredential = await _auth.signInWithPopup(provider);
+        final cred = userCredential.credential;
+        if (cred is OAuthCredential &&
+            cred.accessToken != null &&
+            cred.accessToken!.isNotEmpty) {
+          WebDriveTokenCache.instance.save(
+            token: cred.accessToken!,
+            uid: userCredential.user?.uid,
+            email: userCredential.user?.email,
+          );
+        }
       } else {
         // Fluxo atualizado para google_sign_in v7+
         final googleUser = await GoogleSignIn.instance.authenticate();
@@ -139,6 +152,7 @@ class AuthRepository {
 
   Future<void> signOut() async {
     PersonalVaultSession.instance.lock();
+    WebDriveTokenCache.instance.clear();
     if (!kIsWeb) {
       try {
         await GoogleSignIn.instance.signOut();

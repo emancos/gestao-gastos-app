@@ -10,6 +10,8 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:google_sign_in/google_sign_in.dart';
 import 'package:http/http.dart' as http;
 
+import 'web_drive_token_cache.dart';
+
 class VaultException implements Exception {
   const VaultException(this.message);
   final String message;
@@ -454,16 +456,23 @@ class VaultDriveKeyService {
 
   Future<String> _authorizeDrive({bool silent = false}) async {
     if (kIsWeb) {
+      final current = _auth.currentUser;
+      final cached = WebDriveTokenCache.instance.getValidToken(
+        uid: current?.uid,
+      );
+      if (cached != null) {
+        return cached;
+      }
       if (silent) {
         throw const VaultException(
           'Toque em "Desbloquear com Google Drive" para autorizar no navegador.',
         );
       }
       try {
-        final provider = GoogleAuthProvider()
-          ..addScope(_scope)
-          ..setCustomParameters({'prompt': 'consent'});
-        final current = _auth.currentUser;
+        final provider = GoogleAuthProvider()..addScope(_scope);
+        if (current?.email != null && current!.email!.isNotEmpty) {
+          provider.setCustomParameters({'login_hint': current.email!});
+        }
         final UserCredential res;
         if (current != null &&
             current.providerData.any((p) => p.providerId == 'google.com')) {
@@ -478,6 +487,11 @@ class VaultDriveKeyService {
             'Não foi possível obter permissão do Google Drive no navegador.',
           );
         }
+        WebDriveTokenCache.instance.save(
+          token: token,
+          uid: res.user?.uid ?? current?.uid,
+          email: res.user?.email ?? current?.email,
+        );
         return token;
       } on FirebaseAuthException catch (e) {
         if (e.code == 'popup-closed-by-user' ||

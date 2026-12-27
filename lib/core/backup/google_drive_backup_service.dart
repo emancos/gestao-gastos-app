@@ -6,6 +6,8 @@ import 'package:flutter/foundation.dart';
 import 'package:google_sign_in/google_sign_in.dart';
 import 'package:http/http.dart' as http;
 
+import '../security/web_drive_token_cache.dart';
+
 import '../security/vault_firestore_codec.dart';
 
 class DriveBackupException implements Exception {
@@ -130,16 +132,26 @@ class GoogleDriveBackupService {
     bool silent = false,
   }) async {
     if (kIsWeb) {
+      final currentUser = _auth.currentUser;
+      final cached = WebDriveTokenCache.instance.getValidToken(
+        uid: currentUser?.uid,
+      );
+      if (cached != null) {
+        return (
+          accessToken: cached,
+          email: WebDriveTokenCache.instance.cachedEmail ?? currentUser?.email,
+        );
+      }
       if (silent) {
         throw const DriveBackupException(
           'Backup silencioso em segundo plano não disponível no navegador.',
         );
       }
       try {
-        final provider = GoogleAuthProvider()
-          ..addScope(driveAppDataScope)
-          ..setCustomParameters({'prompt': 'consent'});
-        final currentUser = _auth.currentUser;
+        final provider = GoogleAuthProvider()..addScope(driveAppDataScope);
+        if (currentUser?.email != null && currentUser!.email!.isNotEmpty) {
+          provider.setCustomParameters({'login_hint': currentUser.email!});
+        }
         final UserCredential result;
         if (currentUser != null &&
             currentUser.providerData.any((p) => p.providerId == 'google.com')) {
@@ -154,6 +166,11 @@ class GoogleDriveBackupService {
             'Não foi possível obter permissão de acesso ao Google Drive no navegador.',
           );
         }
+        WebDriveTokenCache.instance.save(
+          token: token,
+          uid: result.user?.uid ?? currentUser?.uid,
+          email: result.user?.email ?? currentUser?.email,
+        );
         return (accessToken: token, email: result.user?.email);
       } on FirebaseAuthException catch (e) {
         if (e.code == 'popup-closed-by-user' ||
