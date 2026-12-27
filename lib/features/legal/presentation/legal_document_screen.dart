@@ -26,7 +26,7 @@ class PrivacyPolicyScreen extends StatelessWidget {
     _LegalSection(
       title: '2. Proteção por Criptografia (Cofre)',
       paragraphs: [
-        'Os seus registros financeiros pessoais e novos comprovantes anexados são criptografados no próprio dispositivo com AES-256-GCM antes de serem sincronizados na nuvem.',
+        'Os seus registros financeiros pessoais e novos comprovantes anexados são criptografados no próprio dispositivo antes de serem sincronizados na nuvem.',
         'A chave do seu Cofre permanece sob seu controle (no dispositivo, no seu Google Drive privado ou protegida pela sua senha/código de recuperação). Grupos também podem utilizar criptografia ponta a ponta com chave compartilhada apenas entre os participantes.',
       ],
     ),

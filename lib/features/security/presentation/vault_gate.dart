@@ -377,7 +377,7 @@ class _VaultSetupScreenState extends State<_VaultSetupScreen> {
     setState(() {
       _isBusy = true;
       _error = null;
-      _progressStage = 'Gerando chave AES-256...';
+      _progressStage = 'Gerando chave de proteção...';
       _progressValue = null;
     });
 
@@ -526,7 +526,7 @@ class _VaultSetupScreenState extends State<_VaultSetupScreen> {
                     ),
                     const SizedBox(height: 8),
                     Text(
-                      'Todas as suas despesas pessoais, fixos, cartões, salário e novos comprovantes são criptografados no dispositivo (AES-256-GCM) antes de ir para a nuvem.',
+                      'Todas as suas despesas pessoais, fixos, cartões, salário e novos comprovantes são criptografados no dispositivo antes de ir para a nuvem.',
                       style: TextStyle(
                         color: Colors.white.withValues(alpha: 0.9),
                         fontSize: 13,
@@ -1252,7 +1252,7 @@ class _VaultSettingsScreenState extends State<VaultSettingsScreen> {
                           children: [
                             Text(
                               dek != null
-                                  ? 'Cofre ativo e desbloqueado (AES-256-GCM)'
+                                  ? 'Cofre ativo e desbloqueado'
                                   : 'Cofre bloqueado',
                               style: theme.textTheme.titleSmall?.copyWith(
                                 fontWeight: FontWeight.w800,
