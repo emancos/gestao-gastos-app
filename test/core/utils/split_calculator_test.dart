@@ -81,4 +81,60 @@ void main() {
       );
     });
   });
+
+  group('SplitCalculator - Rebalanceamento Automático', () {
+    test('com 2 membros, editar A ajusta B automaticamente e vice-versa', () {
+      final afterEditA = SplitCalculator.rebalanceExactSplits(
+        targetTotalCents: 10000,
+        memberIds: ['u1', 'u2'],
+        currentSplits: {'u1': 6500, 'u2': 5000},
+        editedMemberId: 'u1',
+        lockedMemberIds: const {},
+      );
+      expect(afterEditA, {'u1': 6500, 'u2': 3500});
+
+      final afterEditB = SplitCalculator.rebalanceExactSplits(
+        targetTotalCents: 10000,
+        memberIds: ['u1', 'u2'],
+        currentSplits: {'u1': 6500, 'u2': 4000},
+        editedMemberId: 'u2',
+        lockedMemberIds: const {'u1'},
+      );
+      expect(afterEditB, {'u1': 6000, 'u2': 4000});
+    });
+
+    test(
+      'com 3 membros, editar A redistribui restante igualmente entre B e C e editar B ajusta C',
+      () {
+        final afterEditA = SplitCalculator.rebalanceExactSplits(
+          targetTotalCents: 10000,
+          memberIds: ['u1', 'u2', 'u3'],
+          currentSplits: {'u1': 4000, 'u2': 3333, 'u3': 3333},
+          editedMemberId: 'u1',
+          lockedMemberIds: const {},
+        );
+        expect(afterEditA, {'u1': 4000, 'u2': 3000, 'u3': 3000});
+
+        final afterEditB = SplitCalculator.rebalanceExactSplits(
+          targetTotalCents: 10000,
+          memberIds: ['u1', 'u2', 'u3'],
+          currentSplits: {'u1': 4000, 'u2': 2500, 'u3': 3000},
+          editedMemberId: 'u2',
+          lockedMemberIds: const {'u1'},
+        );
+        expect(afterEditB, {'u1': 4000, 'u2': 2500, 'u3': 3500});
+      },
+    );
+
+    test('quando valor editado excede o alvo, zera os demais membros livres', () {
+      final result = SplitCalculator.rebalanceExactSplits(
+        targetTotalCents: 10000,
+        memberIds: ['u1', 'u2', 'u3'],
+        currentSplits: {'u1': 12000, 'u2': 3000, 'u3': 3000},
+        editedMemberId: 'u1',
+        lockedMemberIds: const {},
+      );
+      expect(result, {'u1': 12000, 'u2': 0, 'u3': 0});
+    });
+  });
 }

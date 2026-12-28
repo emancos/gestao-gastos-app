@@ -117,4 +117,71 @@ class SplitCalculator {
 
     return cleanedSplits;
   }
+
+  /// Recalcula automaticamente os valores dos demais membros ao editar
+  /// [editedMemberId] no modo "Valores diferentes".
+  ///
+  /// - Em grupos de **2 membros**: o outro membro absorve automaticamente
+  ///   `(targetTotalCents - editedValue).clamp(0, targetTotalCents)`.
+  /// - Em grupos de **3+ membros**: distribui o restante igualmente entre os
+  ///   membros ainda não editados manualmente ([lockedMemberIds]). Se todos já
+  ///   tiverem sido editados manualmente, mantém os valores atuais para o
+  ///   usuário conferir a diferença.
+  static Map<String, int> rebalanceExactSplits({
+    required int targetTotalCents,
+    required List<String> memberIds,
+    required Map<String, int> currentSplits,
+    required String editedMemberId,
+    required Set<String> lockedMemberIds,
+  }) {
+    final uniqueIds = memberIds.toSet().toList();
+    final result = <String, int>{
+      for (final id in uniqueIds) id: (currentSplits[id] ?? 0) < 0 ? 0 : (currentSplits[id] ?? 0),
+    };
+
+    if (uniqueIds.length <= 1 || targetTotalCents <= 0) {
+      return result;
+    }
+
+    if (uniqueIds.length == 2) {
+      final editedValue = result[editedMemberId] ?? 0;
+      final otherId = uniqueIds.firstWhere((id) => id != editedMemberId);
+      result[otherId] = (targetTotalCents - editedValue).clamp(
+        0,
+        targetTotalCents,
+      );
+      return result;
+    }
+
+    final effectiveLocked = <String>{...lockedMemberIds, editedMemberId};
+    final unlockedIds = uniqueIds
+        .where((id) => !effectiveLocked.contains(id))
+        .toList();
+
+    if (unlockedIds.isEmpty) {
+      return result;
+    }
+
+    final lockedSum = effectiveLocked
+        .where(result.containsKey)
+        .fold<int>(0, (sum, id) => sum + (result[id] ?? 0));
+    final remaining = targetTotalCents - lockedSum;
+
+    if (remaining <= 0) {
+      for (final id in unlockedIds) {
+        result[id] = 0;
+      }
+      return result;
+    }
+
+    final equalRemainder = calculateEqualSplit(
+      totalAmountInCents: remaining,
+      participantIds: unlockedIds,
+    );
+    for (final entry in equalRemainder.entries) {
+      result[entry.key] = entry.value;
+    }
+
+    return result;
+  }
 }

@@ -160,6 +160,66 @@ class InstallmentCalculator {
       );
     });
   }
+
+  /// Gera as parcelas mensais diretamente a partir da divisão **por parcela**
+  /// ([perInstallmentSplits]), onde cada valor representa quanto aquele membro
+  /// paga em cada parcela mensal.
+  ///
+  /// Garante que todas as parcelas tenham exatamente os valores por membro
+  /// informados (sem arredondamento entre parcelas) e que o total da compra
+  /// corresponda a `soma(perInstallmentSplits) * installmentCount`.
+  static List<InstallmentPlanItem> generatePlanFromPerInstallmentSplits({
+    required Map<String, int> perInstallmentSplits,
+    required int installmentCount,
+    required DateTime firstDate,
+    int paidInstallmentsCount = 0,
+  }) {
+    if (installmentCount < minInstallments ||
+        installmentCount > maxInstallments) {
+      throw const InstallmentValidationException(
+        'O número de parcelas deve estar entre 2 e 48.',
+      );
+    }
+    if (paidInstallmentsCount < 0 ||
+        paidInstallmentsCount >= installmentCount) {
+      throw const InstallmentValidationException(
+        'As parcelas já pagas devem ser menores que o total de parcelas.',
+      );
+    }
+
+    final cleanedSplits = <String, int>{};
+    var installmentTotalCents = 0;
+    for (final entry in perInstallmentSplits.entries) {
+      if (entry.value < 0) {
+        throw const InstallmentValidationException(
+          'Os valores da divisão por parcela não podem ser negativos.',
+        );
+      }
+      if (entry.value > 0) {
+        cleanedSplits[entry.key] = entry.value;
+        installmentTotalCents += entry.value;
+      }
+    }
+
+    if (cleanedSplits.isEmpty || installmentTotalCents <= 0) {
+      throw const InstallmentValidationException(
+        'Informe ao menos um participante com valor maior que zero na parcela.',
+      );
+    }
+
+    final remainingCount = installmentCount - paidInstallmentsCount;
+    final monthShift = paidInstallmentsCount > 0 ? 1 : 0;
+    return List<InstallmentPlanItem>.generate(remainingCount, (offset) {
+      final index = paidInstallmentsCount + offset;
+      return InstallmentPlanItem(
+        installmentNumber: index + 1,
+        installmentTotal: installmentCount,
+        dueDate: addMonthsClamped(firstDate, offset + monthShift),
+        amountInCents: installmentTotalCents,
+        splits: Map<String, int>.from(cleanedSplits),
+      );
+    });
+  }
 }
 
 /// Avaliador seguro de expressões matemáticas simples (+, -, *, x, /) com

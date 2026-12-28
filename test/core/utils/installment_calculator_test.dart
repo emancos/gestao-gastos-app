@@ -220,5 +220,28 @@ void main() {
         expect(updated[0].receiptStatus, 'synced');
       },
     );
+
+    test(
+      'generatePlanFromPerInstallmentSplits preserva valor exato por membro em cada parcela e suporta retroativo',
+      () {
+        final plan = InstallmentCalculator.generatePlanFromPerInstallmentSplits(
+          perInstallmentSplits: const {'maria': 6000, 'joao': 4000},
+          installmentCount: 10,
+          paidInstallmentsCount: 2,
+          firstDate: DateTime(2026, 12, 10),
+        );
+
+        expect(plan.length, 8);
+        expect(plan.first.installmentNumber, 3);
+        expect(plan.first.installmentTotal, 10);
+        expect(plan.first.dueDate, DateTime(2027, 1, 10));
+        expect(plan.last.installmentNumber, 10);
+
+        for (final item in plan) {
+          expect(item.amountInCents, 10000);
+          expect(item.splits, {'maria': 6000, 'joao': 4000});
+        }
+      },
+    );
   });
 }
