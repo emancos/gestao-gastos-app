@@ -187,6 +187,9 @@ class _ExpenseFormScreenState extends ConsumerState<ExpenseFormScreen> {
   late SplitType _splitType;
   late Set<String> _selectedParticipantIds;
   final Map<String, TextEditingController> _exactControllers = {};
+  bool _exactSplitByInstallment = false;
+  final Set<String> _manuallyEditedMemberIds = <String>{};
+  bool _isAutoUpdatingExact = false;
 
   // Estado da nota fiscal no formulário
   PickedReceipt? _newPickedReceipt;
@@ -327,6 +330,15 @@ class _ExpenseFormScreenState extends ConsumerState<ExpenseFormScreen> {
   int get _rawInputCents =>
       CurrencyUtils.parseToCents(_amountController.text) ?? 0;
 
+  bool get _isExactSplitPerInstallment =>
+      _isGroup && !_isEditing && _isInstallment && _exactSplitByInstallment;
+
+  int get _parsedInstallmentCents {
+    if (_isEditing || !_isInstallment || _rawInputCents <= 0) return 0;
+    if (_inputByInstallmentValue) return _rawInputCents;
+    return (_rawInputCents / _installmentCount).round();
+  }
+
   int get _parsedTotalCents {
     if (!_isEditing && _isInstallment && _inputByInstallmentValue) {
       return InstallmentCalculator.totalFromInstallmentAmount(
@@ -335,6 +347,143 @@ class _ExpenseFormScreenState extends ConsumerState<ExpenseFormScreen> {
       );
     }
     return _rawInputCents;
+  }
+
+  int get _exactSplitTargetCents =>
+      _isExactSplitPerInstallment ? _parsedInstallmentCents : _parsedTotalCents;
+
+  bool get _areAllExactControllersEmpty =>
+      _exactControllers.values.every((c) => c.text.trim().isEmpty);
+
+  void _applyEqualToExactControllers({bool clearLocks = false}) {
+    if (clearLocks) {
+      _manuallyEditedMemberIds.clear();
+    }
+    final target = _exactSplitTargetCents;
+    if (target <= 0 || !_isGroup) return;
+
+    final memberIds = widget.group!.sortedMembers.map((m) => m.id).toList();
+    if (memberIds.isEmpty) return;
+
+    final equalMap = SplitCalculator.calculateEqualSplit(
+      totalAmountInCents: target,
+      participantIds: memberIds,
+    );
+
+    _isAutoUpdatingExact = true;
+    try {
+      for (final entry in equalMap.entries) {
+        _exactControllers[entry.key]?.text = CurrencyUtils.formatCentsForInput(
+          entry.value,
+        );
+      }
+    } finally {
+      _isAutoUpdatingExact = false;
+    }
+  }
+
+  void _convertExactControllersScale({required bool toPerInstallment}) {
+    if (!_isGroup || _installmentCount < 2) return;
+    if (_manuallyEditedMemberIds.isEmpty && _exactSplitTargetCents > 0) {
+      _applyEqualToExactControllers();
+      return;
+    }
+    _isAutoUpdatingExact = true;
+    try {
+      for (final controller in _exactControllers.values) {
+        final raw = controller.text.trim();
+        if (raw.isEmpty) continue;
+        final cents = CurrencyUtils.parseToCents(raw);
+        if (cents == null || cents <= 0) continue;
+        final converted = toPerInstallment
+            ? (cents / _installmentCount).round()
+            : InstallmentCalculator.totalFromInstallmentAmount(
+                installmentAmountInCents: cents,
+                installmentCount: _installmentCount,
+              );
+        controller.text = CurrencyUtils.formatCentsForInput(converted);
+      }
+    } finally {
+      _isAutoUpdatingExact = false;
+    }
+  }
+
+  void _setInstallmentMode(bool enabled) {
+    if (_isInstallment == enabled) return;
+    final wasExactPerInstallment = _exactSplitByInstallment;
+    setState(() {
+      _isInstallment = enabled;
+      if (!enabled) {
+        _inputByInstallmentValue = false;
+        _exactSplitByInstallment = false;
+        _paidInstallmentsCount = 0;
+        if (wasExactPerInstallment) {
+          _convertExactControllersScale(toPerInstallment: false);
+        }
+      } else if (_isGroup && !_isEditing) {
+        // Compras parceladas em grupo iniciam no modo "Valor da parcela"
+        _inputByInstallmentValue = true;
+        _exactSplitByInstallment = true;
+      }
+      if (_splitType == SplitType.exact &&
+          _manuallyEditedMemberIds.isEmpty &&
+          _exactSplitTargetCents > 0) {
+        _applyEqualToExactControllers();
+      }
+    });
+  }
+
+  void _setExactSplitByInstallment(bool byInstallment) {
+    if (_exactSplitByInstallment == byInstallment) return;
+    setState(() {
+      _exactSplitByInstallment = byInstallment;
+      _convertExactControllersScale(toPerInstallment: byInstallment);
+    });
+  }
+
+  void _onExactMemberChanged(String memberId, String rawValue) {
+    if (_isAutoUpdatingExact || !_isGroup) return;
+    final memberIds = widget.group!.sortedMembers.map((m) => m.id).toList();
+    final target = _exactSplitTargetCents;
+
+    if (target > 0 && memberIds.length >= 2) {
+      final currentSplits = <String, int>{};
+      for (final id in memberIds) {
+        final text = id == memberId
+            ? rawValue
+            : (_exactControllers[id]?.text ?? '');
+        currentSplits[id] = CurrencyUtils.parseToCents(text) ?? 0;
+      }
+
+      final rebalanced = SplitCalculator.rebalanceExactSplits(
+        targetTotalCents: target,
+        memberIds: memberIds,
+        currentSplits: currentSplits,
+        editedMemberId: memberId,
+        lockedMemberIds: _manuallyEditedMemberIds,
+      );
+
+      if (memberIds.length >= 3) {
+        _manuallyEditedMemberIds.add(memberId);
+      }
+
+      _isAutoUpdatingExact = true;
+      try {
+        for (final entry in rebalanced.entries) {
+          if (entry.key == memberId) continue;
+          final controller = _exactControllers[entry.key];
+          if (controller == null) continue;
+          final formatted = CurrencyUtils.formatCentsForInput(entry.value);
+          if (controller.text != formatted) {
+            controller.text = formatted;
+          }
+        }
+      } finally {
+        _isAutoUpdatingExact = false;
+      }
+    }
+
+    setState(() {});
   }
 
   void _setInstallmentCount(int value) {
@@ -347,6 +496,11 @@ class _ExpenseFormScreenState extends ConsumerState<ExpenseFormScreen> {
       _installmentsController.text = '$clamped';
       if (_paidInstallmentsCount >= clamped) {
         _paidInstallmentsCount = clamped - 1;
+      }
+      if (_splitType == SplitType.exact &&
+          _manuallyEditedMemberIds.isEmpty &&
+          _exactSplitTargetCents > 0) {
+        _applyEqualToExactControllers();
       }
     });
   }
@@ -371,6 +525,16 @@ class _ExpenseFormScreenState extends ConsumerState<ExpenseFormScreen> {
                 installmentCount: _installmentCount,
               );
         _amountController.text = CurrencyUtils.formatCentsForInput(converted);
+      }
+      if (_isGroup && !_isEditing && _isInstallment) {
+        if (_exactSplitByInstallment != byInstallment) {
+          _exactSplitByInstallment = byInstallment;
+          _convertExactControllersScale(toPerInstallment: byInstallment);
+        } else if (_splitType == SplitType.exact &&
+            _manuallyEditedMemberIds.isEmpty &&
+            _exactSplitTargetCents > 0) {
+          _applyEqualToExactControllers();
+        }
       }
     });
   }
@@ -397,6 +561,10 @@ class _ExpenseFormScreenState extends ConsumerState<ExpenseFormScreen> {
           !_isEditing &&
           result.installmentCount != null) {
         _isInstallment = true;
+        if (_isGroup) {
+          _inputByInstallmentValue = true;
+          _exactSplitByInstallment = true;
+        }
         _installmentCount = result.installmentCount!.clamp(
           InstallmentCalculator.minInstallments,
           InstallmentCalculator.maxInstallments,
@@ -418,27 +586,18 @@ class _ExpenseFormScreenState extends ConsumerState<ExpenseFormScreen> {
           : result.totalAmountInCents;
 
       _amountController.text = CurrencyUtils.formatCentsForInput(valueToFill);
+      if (_splitType == SplitType.exact &&
+          _manuallyEditedMemberIds.isEmpty &&
+          _exactSplitTargetCents > 0) {
+        _applyEqualToExactControllers();
+      }
     });
   }
 
   void _fillExactEqually() {
-    final total = _parsedTotalCents;
-    if (total <= 0 || !_isGroup) return;
-
-    final memberIds = widget.group!.sortedMembers.map((m) => m.id).toList();
-    if (memberIds.isEmpty) return;
-
-    final equalMap = SplitCalculator.calculateEqualSplit(
-      totalAmountInCents: total,
-      participantIds: memberIds,
-    );
-
+    if (_exactSplitTargetCents <= 0 || !_isGroup) return;
     setState(() {
-      for (final entry in equalMap.entries) {
-        _exactControllers[entry.key]?.text = CurrencyUtils.formatCentsForInput(
-          entry.value,
-        );
-      }
+      _applyEqualToExactControllers(clearLocks: true);
     });
   }
 
@@ -677,6 +836,32 @@ class _ExpenseFormScreenState extends ConsumerState<ExpenseFormScreen> {
     return '${method.name} (${method.type.label} • $ownerSuffix)';
   }
 
+  /// Tenta montar os splits exatos **por parcela** (quando o usuário divide
+  /// pelo valor da parcela em compras parceladas de grupo).
+  Map<String, int>? _tryParsePerInstallmentExactSplits() {
+    if (!_isExactSplitPerInstallment || _splitType != SplitType.exact) {
+      return null;
+    }
+    final targetInstallmentCents = _parsedInstallmentCents;
+    if (targetInstallmentCents <= 0) return null;
+    try {
+      final exactMap = <String, int>{};
+      for (final entry in _exactControllers.entries) {
+        final raw = entry.value.text.trim();
+        if (raw.isEmpty) continue;
+        final parsed = CurrencyUtils.parseToCents(raw);
+        if (parsed == null) return null;
+        exactMap[entry.key] = parsed;
+      }
+      return SplitCalculator.validateExactSplit(
+        totalAmountInCents: targetInstallmentCents,
+        exactSplitsInCents: exactMap,
+      );
+    } on SplitValidationException {
+      return null;
+    }
+  }
+
   /// Tenta montar os splits atuais sem lançar exceção (para prévia do parcelamento).
   Map<String, int>? _tryComputeCurrentSplits(int totalCents) {
     if (totalCents <= 0) return null;
@@ -692,6 +877,16 @@ class _ExpenseFormScreenState extends ConsumerState<ExpenseFormScreen> {
           totalAmountInCents: totalCents,
           participantIds: _selectedParticipantIds.toList(),
         );
+      } else if (_isExactSplitPerInstallment) {
+        final perInstallment = _tryParsePerInstallmentExactSplits();
+        if (perInstallment == null) return null;
+        return {
+          for (final entry in perInstallment.entries)
+            entry.key: InstallmentCalculator.totalFromInstallmentAmount(
+              installmentAmountInCents: entry.value,
+              installmentCount: _installmentCount,
+            ),
+        };
       } else {
         final exactMap = <String, int>{};
         for (final entry in _exactControllers.entries) {
@@ -980,6 +1175,7 @@ class _ExpenseFormScreenState extends ConsumerState<ExpenseFormScreen> {
     required int totalCents,
   }) async {
     Map<String, int> computedSplits;
+    Map<String, int>? perInstallmentExactSplits;
     try {
       if (!_isGroup) {
         computedSplits = {currentUserId: totalCents};
@@ -1002,10 +1198,28 @@ class _ExpenseFormScreenState extends ConsumerState<ExpenseFormScreen> {
           }
           exactMap[entry.key] = parsed;
         }
-        computedSplits = SplitCalculator.validateExactSplit(
-          totalAmountInCents: totalCents,
-          exactSplitsInCents: exactMap,
-        );
+        if (_isExactSplitPerInstallment) {
+          final targetInstallmentCents = _parsedInstallmentCents;
+          perInstallmentExactSplits = SplitCalculator.validateExactSplit(
+            totalAmountInCents: targetInstallmentCents,
+            exactSplitsInCents: exactMap,
+          );
+          final parsedCount =
+              int.tryParse(_installmentsController.text.trim()) ??
+              _installmentCount;
+          computedSplits = {
+            for (final entry in perInstallmentExactSplits.entries)
+              entry.key: InstallmentCalculator.totalFromInstallmentAmount(
+                installmentAmountInCents: entry.value,
+                installmentCount: parsedCount,
+              ),
+          };
+        } else {
+          computedSplits = SplitCalculator.validateExactSplit(
+            totalAmountInCents: totalCents,
+            exactSplitsInCents: exactMap,
+          );
+        }
       }
     } on SplitValidationException catch (e) {
       _showError(e.message);
@@ -1037,17 +1251,31 @@ class _ExpenseFormScreenState extends ConsumerState<ExpenseFormScreen> {
 
       List<InstallmentPlanItem> plan;
       try {
-        plan = InstallmentCalculator.generatePlan(
-          totalAmountInCents: totalCents,
-          installmentCount: parsedCount,
-          paidInstallmentsCount: _paidInstallmentsCount,
-          firstDate: _selectedDate,
-          totalSplits: computedSplits,
-        );
+        if (perInstallmentExactSplits != null) {
+          plan = InstallmentCalculator.generatePlanFromPerInstallmentSplits(
+            perInstallmentSplits: perInstallmentExactSplits,
+            installmentCount: parsedCount,
+            paidInstallmentsCount: _paidInstallmentsCount,
+            firstDate: _selectedDate,
+          );
+        } else {
+          plan = InstallmentCalculator.generatePlan(
+            totalAmountInCents: totalCents,
+            installmentCount: parsedCount,
+            paidInstallmentsCount: _paidInstallmentsCount,
+            firstDate: _selectedDate,
+            totalSplits: computedSplits,
+          );
+        }
       } on InstallmentValidationException catch (e) {
         _showError(e.message);
         return;
       }
+
+      final effectivePurchaseTotalCents = perInstallmentExactSplits != null
+          ? perInstallmentExactSplits.values.fold<int>(0, (a, b) => a + b) *
+                parsedCount
+          : totalCents;
 
       final installmentGroupId = expenseRepo.generateExpenseId();
       final expensesToSave = <Expense>[];
@@ -1109,7 +1337,7 @@ class _ExpenseFormScreenState extends ConsumerState<ExpenseFormScreen> {
             installmentGroupId: installmentGroupId,
             installmentNumber: item.installmentNumber,
             installmentTotal: item.installmentTotal,
-            purchaseTotalInCents: totalCents,
+            purchaseTotalInCents: effectivePurchaseTotalCents,
             splitType: _isGroup ? _splitType : SplitType.equal,
             splits: item.splits,
             notes: _notesController.text.trim(),
@@ -1578,7 +1806,14 @@ class _ExpenseFormScreenState extends ConsumerState<ExpenseFormScreen> {
                         keyboardType: const TextInputType.numberWithOptions(
                           decimal: true,
                         ),
-                        onChanged: (_) => setState(() {}),
+                        onChanged: (_) => setState(() {
+                          if (_isGroup &&
+                              _splitType == SplitType.exact &&
+                              _manuallyEditedMemberIds.isEmpty &&
+                              _exactSplitTargetCents > 0) {
+                            _applyEqualToExactControllers();
+                          }
+                        }),
                         style: const TextStyle(
                           color: Colors.white,
                           fontSize: 26,
@@ -1666,14 +1901,7 @@ class _ExpenseFormScreenState extends ConsumerState<ExpenseFormScreen> {
                                 child: _HeroModeButton(
                                   label: 'À vista',
                                   selected: !_isInstallment,
-                                  onTap: () {
-                                    if (!_isInstallment) return;
-                                    setState(() {
-                                      _isInstallment = false;
-                                      _inputByInstallmentValue = false;
-                                      _paidInstallmentsCount = 0;
-                                    });
-                                  },
+                                  onTap: () => _setInstallmentMode(false),
                                 ),
                               ),
                               const SizedBox(width: 4),
@@ -1683,10 +1911,7 @@ class _ExpenseFormScreenState extends ConsumerState<ExpenseFormScreen> {
                                       ? 'Parcelado (${_installmentCount}x)'
                                       : 'Parcelado',
                                   selected: _isInstallment,
-                                  onTap: () {
-                                    if (_isInstallment) return;
-                                    setState(() => _isInstallment = true);
-                                  },
+                                  onTap: () => _setInstallmentMode(true),
                                 ),
                               ),
                             ],
@@ -2178,7 +2403,17 @@ class _ExpenseFormScreenState extends ConsumerState<ExpenseFormScreen> {
                             ],
                             selected: {_splitType},
                             onSelectionChanged: (selection) {
-                              setState(() => _splitType = selection.first);
+                              final next = selection.first;
+                              setState(() {
+                                _splitType = next;
+                                if (next == SplitType.exact &&
+                                    _areAllExactControllersEmpty &&
+                                    _exactSplitTargetCents > 0) {
+                                  _applyEqualToExactControllers(
+                                    clearLocks: true,
+                                  );
+                                }
+                              });
                             },
                           ),
                           const SizedBox(height: 12),
@@ -2263,20 +2498,31 @@ class _ExpenseFormScreenState extends ConsumerState<ExpenseFormScreen> {
 
   Widget _buildInstallmentsCard(ThemeData theme) {
     final total = _parsedTotalCents;
+    final perInstallmentExact = _tryParsePerInstallmentExactSplits();
     final splits = _tryComputeCurrentSplits(total);
     final financialColors = theme.extension<FinancialColors>();
     final positiveColor = financialColors?.positive ?? Colors.green;
     List<InstallmentPlanItem>? previewPlan;
 
-    if (_isInstallment && total > 0 && splits != null) {
+    if (_isInstallment && total > 0) {
       try {
-        previewPlan = InstallmentCalculator.generatePlan(
-          totalAmountInCents: total,
-          installmentCount: _installmentCount,
-          paidInstallmentsCount: _paidInstallmentsCount,
-          firstDate: _selectedDate,
-          totalSplits: splits,
-        );
+        if (perInstallmentExact != null) {
+          previewPlan =
+              InstallmentCalculator.generatePlanFromPerInstallmentSplits(
+                perInstallmentSplits: perInstallmentExact,
+                installmentCount: _installmentCount,
+                paidInstallmentsCount: _paidInstallmentsCount,
+                firstDate: _selectedDate,
+              );
+        } else if (splits != null) {
+          previewPlan = InstallmentCalculator.generatePlan(
+            totalAmountInCents: total,
+            installmentCount: _installmentCount,
+            paidInstallmentsCount: _paidInstallmentsCount,
+            firstDate: _selectedDate,
+            totalSplits: splits,
+          );
+        }
       } catch (_) {
         previewPlan = null;
       }
@@ -2317,13 +2563,7 @@ class _ExpenseFormScreenState extends ConsumerState<ExpenseFormScreen> {
                     : 'Divide o valor em parcelas mensais',
               ),
               value: _isInstallment,
-              onChanged: (value) => setState(() {
-                _isInstallment = value;
-                if (!value) {
-                  _inputByInstallmentValue = false;
-                  _paidInstallmentsCount = 0;
-                }
-              }),
+              onChanged: _setInstallmentMode,
             ),
             if (_isInstallment) ...[
               const SizedBox(height: 12),
@@ -2359,6 +2599,11 @@ class _ExpenseFormScreenState extends ConsumerState<ExpenseFormScreen> {
                       _installmentCount = parsed;
                       if (_paidInstallmentsCount >= parsed) {
                         _paidInstallmentsCount = parsed - 1;
+                      }
+                      if (_splitType == SplitType.exact &&
+                          _manuallyEditedMemberIds.isEmpty &&
+                          _exactSplitTargetCents > 0) {
+                        _applyEqualToExactControllers();
                       }
                     });
                   }
@@ -2886,7 +3131,9 @@ class _ExpenseFormScreenState extends ConsumerState<ExpenseFormScreen> {
     FinancialColors? financialColors,
   ) {
     final members = widget.group!.sortedMembers;
-    final total = _parsedTotalCents;
+    final isPerInstallment = _isExactSplitPerInstallment;
+    final target = _exactSplitTargetCents;
+    final showInstallmentToggle = _isInstallment && !_isEditing;
 
     var currentSum = 0;
     for (final controller in _exactControllers.values) {
@@ -2895,24 +3142,38 @@ class _ExpenseFormScreenState extends ConsumerState<ExpenseFormScreen> {
         currentSum += parsed;
       }
     }
-    final remaining = total - currentSum;
+    final remaining = target - currentSum;
 
     final Color statusColor;
     final String statusText;
-    if (total <= 0) {
+    if (target <= 0) {
       statusColor = theme.colorScheme.onSurfaceVariant;
-      statusText = 'Informe o valor total acima para conferir a divisão.';
+      statusText = isPerInstallment
+          ? 'Informe o valor da parcela acima para conferir a divisão.'
+          : 'Informe o valor total acima para conferir a divisão.';
     } else if (remaining == 0) {
       statusColor = financialColors?.positive ?? Colors.green;
-      statusText = 'Total conferido: ${CurrencyUtils.formatCents(total)} ✓';
+      if (isPerInstallment) {
+        final calculatedTotal =
+            InstallmentCalculator.totalFromInstallmentAmount(
+              installmentAmountInCents: target,
+              installmentCount: _installmentCount,
+            );
+        statusText =
+            'Parcela conferida: ${CurrencyUtils.formatCents(target)} ✓ · Total (${_installmentCount}x): ${CurrencyUtils.formatCents(calculatedTotal)}';
+      } else {
+        statusText = 'Total conferido: ${CurrencyUtils.formatCents(target)} ✓';
+      }
     } else if (remaining > 0) {
       statusColor = theme.colorScheme.primary;
-      statusText =
-          'Faltam ${CurrencyUtils.formatCents(remaining)} para completar o total.';
+      statusText = isPerInstallment
+          ? 'Faltam ${CurrencyUtils.formatCents(remaining)} para completar a parcela.'
+          : 'Faltam ${CurrencyUtils.formatCents(remaining)} para completar o total.';
     } else {
       statusColor = financialColors?.negative ?? theme.colorScheme.error;
-      statusText =
-          'Ultrapassou o total em ${CurrencyUtils.formatCents(remaining.abs())}.';
+      statusText = isPerInstallment
+          ? 'Ultrapassou a parcela em ${CurrencyUtils.formatCents(remaining.abs())}.'
+          : 'Ultrapassou o total em ${CurrencyUtils.formatCents(remaining.abs())}.';
     }
 
     return Card(
@@ -2922,35 +3183,94 @@ class _ExpenseFormScreenState extends ConsumerState<ExpenseFormScreen> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                Text(
-                  _isInstallment && !_isEditing
-                      ? 'Valor total por pessoa'
-                      : 'Valor por pessoa',
-                  style: theme.textTheme.titleSmall?.copyWith(
-                    fontWeight: FontWeight.w600,
+                Expanded(
+                  child: Text(
+                    showInstallmentToggle
+                        ? (isPerInstallment
+                              ? 'Valor da parcela por pessoa'
+                              : 'Valor total por pessoa')
+                        : 'Valor por pessoa',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.titleSmall?.copyWith(
+                      fontWeight: FontWeight.w600,
+                    ),
                   ),
                 ),
+                const SizedBox(width: 8),
                 TextButton(
-                  onPressed: total > 0 ? _fillExactEqually : null,
+                  onPressed: target > 0 ? _fillExactEqually : null,
                   child: const Text('Preencher igual'),
                 ),
               ],
             ),
-            const SizedBox(height: 8),
+            if (showInstallmentToggle) ...[
+              const SizedBox(height: 6),
+              SegmentedButton<bool>(
+                segments: const [
+                  ButtonSegment<bool>(
+                    value: true,
+                    label: Text('Por parcela'),
+                  ),
+                  ButtonSegment<bool>(
+                    value: false,
+                    label: Text('Valor total'),
+                  ),
+                ],
+                selected: {_exactSplitByInstallment},
+                onSelectionChanged: (selection) =>
+                    _setExactSplitByInstallment(selection.first),
+              ),
+              const SizedBox(height: 12),
+            ] else
+              const SizedBox(height: 8),
             ...members.map((member) {
               final controller = _exactControllers[member.id]!;
+              final memberCents = CurrencyUtils.parseToCents(controller.text) ?? 0;
+              String? secondaryHint;
+              if (showInstallmentToggle && memberCents > 0) {
+                if (isPerInstallment) {
+                  final memberTotal =
+                      InstallmentCalculator.totalFromInstallmentAmount(
+                        installmentAmountInCents: memberCents,
+                        installmentCount: _installmentCount,
+                      );
+                  secondaryHint =
+                      'Total (${_installmentCount}x): ${CurrencyUtils.formatCents(memberTotal)}';
+                } else {
+                  final memberInstallment =
+                      (memberCents / _installmentCount).round();
+                  secondaryHint =
+                      'Parcela (${_installmentCount}x): ${CurrencyUtils.formatCents(memberInstallment)}';
+                }
+              }
+
               return Padding(
                 padding: const EdgeInsets.only(bottom: 12),
                 child: Row(
                   children: [
                     Expanded(
                       flex: 3,
-                      child: Text(
-                        member.name,
-                        style: theme.textTheme.bodyLarge,
-                        overflow: TextOverflow.ellipsis,
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            member.name,
+                            style: theme.textTheme.bodyLarge,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                          if (secondaryHint != null)
+                            Text(
+                              secondaryHint,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: theme.textTheme.bodySmall?.copyWith(
+                                color: theme.colorScheme.onSurfaceVariant,
+                              ),
+                            ),
+                        ],
                       ),
                     ),
                     const SizedBox(width: 12),
@@ -2961,7 +3281,8 @@ class _ExpenseFormScreenState extends ConsumerState<ExpenseFormScreen> {
                         keyboardType: const TextInputType.numberWithOptions(
                           decimal: true,
                         ),
-                        onChanged: (_) => setState(() {}),
+                        onChanged: (value) =>
+                            _onExactMemberChanged(member.id, value),
                         decoration: const InputDecoration(
                           prefixText: 'R\$ ',
                           hintText: '0,00',
