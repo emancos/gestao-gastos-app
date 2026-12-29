@@ -44,3 +44,7 @@ CREATE INDEX IF NOT EXISTS idx_overture_places_search_trgm
 
 CREATE INDEX IF NOT EXISTS idx_overture_places_geom
   ON overture_places USING GIST (geom);
+
+-- Índice funcional para busca instantânea por CEP com ou sem hífen (ex.: 59300000)
+CREATE INDEX IF NOT EXISTS idx_overture_places_postcode_digits
+  ON overture_places ((replace(coalesce(postcode, ''), '-', '')));
