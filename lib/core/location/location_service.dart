@@ -207,6 +207,16 @@ class LocationService {
     );
   }
 
+  /// Normaliza consultas para serviços externos (ex.: formata CEP de 8 dígitos
+  /// `59300000` para `59300-000` e remove espaços redundantes).
+  static String normalizeSearchQueryForExternalApi(String query) {
+    final formattedCep = query.replaceAllMapped(
+      RegExp(r'\b(\d{5})-?(\d{3})\b'),
+      (m) => '${m.group(1)}-${m.group(2)}',
+    );
+    return formattedCep.replaceAll(RegExp(r'\s+'), ' ').trim();
+  }
+
   /// Pesquisa lojas, endereços ou CEPs usando a ContaCerta Geo API (Overture +
   /// Photon OSM) quando configurada, com fallback automático para Nominatim.
   Future<List<ExpenseLocation>> searchPlaces(
@@ -243,7 +253,11 @@ class LocationService {
 
     // 2. Fallback automático: OpenStreetMap Nominatim público (quando a Geo API
     //    está fora do ar ou não encontrou o endereço pesquisado)
-    return _searchViaNominatim(trimmed);
+    return _searchViaNominatim(
+      normalizeSearchQueryForExternalApi(trimmed),
+      biasLatitude: biasLatitude,
+      biasLongitude: biasLongitude,
+    );
   }
 
   Future<GeoApiConfig?> _tryLoadGeoConfig() async {
@@ -306,15 +320,29 @@ class LocationService {
     }
   }
 
-  Future<List<ExpenseLocation>> _searchViaNominatim(String trimmed) async {
-    final uri = Uri.https(_nominatimHost, '/search', {
+  Future<List<ExpenseLocation>> _searchViaNominatim(
+    String trimmed, {
+    double? biasLatitude,
+    double? biasLongitude,
+  }) async {
+    final params = <String, String>{
       'q': trimmed,
       'format': 'jsonv2',
       'addressdetails': '1',
       'limit': '8',
       'countrycodes': 'br',
       'accept-language': 'pt-BR',
-    });
+    };
+    if (biasLatitude != null && biasLongitude != null) {
+      // Viewbox de ~50 km ao redor do ponto de referência (sem bounded=1, para
+      // priorizar locais próximos sem bloquear pesquisas explícitas em outras cidades)
+      final left = (biasLongitude - 0.45).toStringAsFixed(5);
+      final right = (biasLongitude + 0.45).toStringAsFixed(5);
+      final top = (biasLatitude + 0.45).toStringAsFixed(5);
+      final bottom = (biasLatitude - 0.45).toStringAsFixed(5);
+      params['viewbox'] = '$left,$top,$right,$bottom';
+    }
+    final uri = Uri.https(_nominatimHost, '/search', params);
 
     try {
       final response = await _httpClient

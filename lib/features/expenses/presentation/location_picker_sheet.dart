@@ -64,6 +64,8 @@ class _LocationPickerSheetState extends ConsumerState<_LocationPickerSheet> {
   ExpenseLocation? _selected;
   double? _biasLatitude;
   double? _biasLongitude;
+  String? _biasLabel;
+  bool _biasDisabledByUser = false;
 
   @override
   void initState() {
@@ -71,6 +73,9 @@ class _LocationPickerSheetState extends ConsumerState<_LocationPickerSheet> {
     _selected = widget.initialLocation;
     _biasLatitude = widget.initialLocation?.latitude;
     _biasLongitude = widget.initialLocation?.longitude;
+    if (_biasLatitude != null && _biasLongitude != null) {
+      _biasLabel = _extractRegionLabel(widget.initialLocation);
+    }
     _customNameController = TextEditingController(
       text: widget.initialLocation?.name ?? '',
     );
@@ -82,13 +87,49 @@ class _LocationPickerSheetState extends ConsumerState<_LocationPickerSheet> {
     }
   }
 
+  String _extractRegionLabel(ExpenseLocation? loc) {
+    if (loc == null) return 'sua região';
+    final parts = loc.address
+        .split(',')
+        .map((p) => p.trim())
+        .where((p) => p.isNotEmpty)
+        .toList();
+    // Tenta extrair a cidade/estado quando disponível no endereço formatado
+    for (final part in parts) {
+      if (part.contains(' - ') && part.length <= 40) {
+        return part;
+      }
+    }
+    if (parts.length >= 2) {
+      return parts[parts.length - 2];
+    }
+    return loc.hasName ? loc.name! : 'sua casa';
+  }
+
   Future<void> _loadProximityBias() async {
     final coords = await ref
         .read(locationServiceProvider)
         .tryGetLastKnownCoordinates();
     if (coords != null && mounted) {
-      _biasLatitude = coords.latitude;
-      _biasLongitude = coords.longitude;
+      setState(() {
+        _biasLatitude = coords.latitude;
+        _biasLongitude = coords.longitude;
+        _biasLabel = 'sua posição atual';
+      });
+      _centerMapOn(coords.latitude, coords.longitude);
+      return;
+    }
+
+    // Fallback automático (essencial na Web): usa o Endereço de Casa salvo em
+    // Configurações para priorizar resultados na cidade do usuário.
+    final home = ref.read(appSettingsProvider).homeLocation;
+    if (home != null && home.hasCoordinates && mounted) {
+      setState(() {
+        _biasLatitude = home.latitude;
+        _biasLongitude = home.longitude;
+        _biasLabel = _extractRegionLabel(home);
+      });
+      _centerMapOn(home.latitude, home.longitude);
     }
   }
 
@@ -173,6 +214,8 @@ class _LocationPickerSheetState extends ConsumerState<_LocationPickerSheet> {
         _selected = location;
         _biasLatitude = location.latitude ?? _biasLatitude;
         _biasLongitude = location.longitude ?? _biasLongitude;
+        _biasLabel = 'sua posição atual';
+        _biasDisabledByUser = false;
         _customNameController.text = location.name ?? '';
       });
       _centerMapOn(location.latitude, location.longitude);
@@ -224,8 +267,8 @@ class _LocationPickerSheetState extends ConsumerState<_LocationPickerSheet> {
           .read(locationServiceProvider)
           .searchPlaces(
             query,
-            biasLatitude: _biasLatitude,
-            biasLongitude: _biasLongitude,
+            biasLatitude: _biasDisabledByUser ? null : _biasLatitude,
+            biasLongitude: _biasDisabledByUser ? null : _biasLongitude,
           );
       if (!mounted) return;
       setState(() {
@@ -375,7 +418,7 @@ class _LocationPickerSheetState extends ConsumerState<_LocationPickerSheet> {
                 },
                 decoration: InputDecoration(
                   labelText: 'Pesquisar loja, endereço ou CEP',
-                  hintText: 'Ex: Supermercado, Av. Paulista ou CEP',
+                  hintText: 'Ex: Santa Rita Caicó, mercado 59300000...',
                   prefixIcon: const Icon(Icons.search_rounded),
                   suffixIcon: _isSearching
                       ? const Padding(
@@ -397,6 +440,31 @@ class _LocationPickerSheetState extends ConsumerState<_LocationPickerSheet> {
                             : null),
                 ),
               ),
+              if (_biasLatitude != null &&
+                  _biasLongitude != null &&
+                  !_biasDisabledByUser) ...[
+                const SizedBox(height: 8),
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: InputChip(
+                    avatar: const Icon(Icons.near_me_outlined, size: 16),
+                    label: Text(
+                      'Priorizando perto de ${_biasLabel ?? 'sua região'}',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    deleteButtonTooltipMessage: 'Pesquisar em qualquer cidade',
+                    onDeleted: () {
+                      setState(() => _biasDisabledByUser = true);
+                      final currentQuery = _searchController.text.trim();
+                      if (currentQuery.length >= 3) {
+                        _runSearch(currentQuery);
+                      }
+                    },
+                    visualDensity: VisualDensity.compact,
+                  ),
+                ),
+              ],
               if (_error != null) ...[
                 const SizedBox(height: 12),
                 Card(
