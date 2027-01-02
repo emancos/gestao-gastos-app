@@ -8,6 +8,7 @@ import 'package:go_router/go_router.dart';
 import '../../features/auth/presentation/home_screen.dart';
 import '../../features/auth/presentation/login_screen.dart';
 import '../../features/auth/presentation/register_screen.dart';
+import '../../features/dashboard/presentation/monthly_conference_screen.dart';
 import '../../features/expenses/domain/expense.dart';
 import '../../features/expenses/presentation/expense_detail_screen.dart';
 import '../../features/expenses/presentation/expense_form_screen.dart';
@@ -87,6 +88,13 @@ final appRouterProvider = Provider<GoRouter>((ref) {
             path: '/home',
             parentNavigatorKey: _shellNavigatorKey,
             builder: (context, state) => const HomeScreen(),
+          ),
+          GoRoute(
+            path: '/monthly-conference',
+            parentNavigatorKey: _shellNavigatorKey,
+            builder: (context, state) => MonthlyConferenceScreen(
+              initialMonth: state.extra as DateTime?,
+            ),
           ),
           GoRoute(
             path: '/vault-settings',

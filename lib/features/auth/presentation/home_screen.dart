@@ -133,6 +133,11 @@ class HomeScreen extends ConsumerWidget {
               },
             ),
           IconButton(
+            tooltip: 'Conferência Mensal',
+            icon: const Icon(Icons.fact_check_outlined),
+            onPressed: () => context.push('/monthly-conference'),
+          ),
+          IconButton(
             tooltip: hideValues ? 'Mostrar valores' : 'Ocultar valores',
             icon: Icon(
               hideValues

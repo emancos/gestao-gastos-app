@@ -58,6 +58,12 @@ class WebDesktopShell extends ConsumerWidget {
   }
 
   ({String title, String subtitle}) _headerMeta(String path, int tabIndex) {
+    if (path.startsWith('/monthly-conference')) {
+      return (
+        title: 'Conferência Mensal',
+        subtitle: 'Confira e marque a quitação de cartões individuais e grupos',
+      );
+    }
     if (path.startsWith('/groups')) {
       return (
         title: 'Meus Grupos',
@@ -296,6 +302,14 @@ class WebDesktopShell extends ConsumerWidget {
                       label: 'Meus Grupos',
                       selected: (isHome && selectedTab == 2) || isGroupsRoute,
                       onTap: () => _goToHomeTab(context, ref, 2),
+                    ),
+                    const SizedBox(height: 4),
+                    _ShellNavItem(
+                      icon: Icons.fact_check_outlined,
+                      selectedIcon: Icons.fact_check_rounded,
+                      label: 'Conferência Mensal',
+                      selected: location.startsWith('/monthly-conference'),
+                      onTap: () => context.go('/monthly-conference'),
                     ),
                     const SizedBox(height: 18),
 
