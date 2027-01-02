@@ -23,8 +23,10 @@ import '../../payment_methods/domain/payment_method.dart';
 import '../../payment_methods/presentation/payment_method_providers.dart';
 import '../data/group_repository.dart';
 import '../domain/group.dart';
+import '../domain/group_expense_grouping.dart';
 import '../domain/settlement.dart';
 import 'group_providers.dart';
+import 'widgets/group_installment_accordion_tile.dart';
 
 class GroupDetailScreen extends ConsumerWidget {
   const GroupDetailScreen({super.key, required this.groupId});
@@ -1170,94 +1172,148 @@ class GroupDetailScreen extends ConsumerWidget {
               ],
               const SizedBox(height: 20),
 
-              Text(
-                'Despesas (${expenses.length})',
-                style: theme.textTheme.titleMedium?.copyWith(
-                  fontWeight: FontWeight.bold,
-                ),
-              ),
-              const SizedBox(height: 10),
-              if (expenses.isEmpty)
-                Card(
-                  child: Padding(
-                    padding: const EdgeInsets.all(24),
-                    child: Text(
-                      'Nenhuma despesa lançada neste grupo ainda. Toque em "Nova despesa" para dividir o primeiro gasto.',
-                      textAlign: TextAlign.center,
-                      style: theme.textTheme.bodyMedium?.copyWith(
-                        color: theme.colorScheme.onSurfaceVariant,
-                      ),
-                    ),
-                  ),
-                )
-              else
-                Card(
-                  clipBehavior: Clip.antiAlias,
-                  child: Column(
+              Builder(
+                builder: (context) {
+                  final groupedItems = GroupExpenseGrouper.group(expenses);
+                  return Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      for (var i = 0; i < expenses.length; i++) ...[
-                        if (i > 0)
-                          Divider(
-                            height: 1,
-                            color: AppTheme.stripeDividerColor(
-                              theme.brightness,
+                      Text(
+                        'Despesas (${groupedItems.length})',
+                        style: theme.textTheme.titleMedium?.copyWith(
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                      const SizedBox(height: 10),
+                      if (groupedItems.isEmpty)
+                        Card(
+                          child: Padding(
+                            padding: const EdgeInsets.all(24),
+                            child: Text(
+                              'Nenhuma despesa lançada neste grupo ainda. Toque em "Nova despesa" para dividir o primeiro gasto.',
+                              textAlign: TextAlign.center,
+                              style: theme.textTheme.bodyMedium?.copyWith(
+                                color: theme.colorScheme.onSurfaceVariant,
+                              ),
                             ),
                           ),
-                        Builder(
-                          builder: (context) {
-                            final expense = expenses[i];
-                            final isStriped = i.isOdd;
-                            final isDark = theme.brightness == Brightness.dark;
-                            final rowBgColor = isStriped
-                                ? AppTheme.stripeColor(theme.brightness)
-                                : theme.colorScheme.surface;
-                            final statusBorderColor =
-                                AppTheme.expenseStatusBorderColor(
-                                  isPaid: expense.isPaid,
-                                  isInstallment: expense.isInstallment,
-                                  brightness: theme.brightness,
-                                );
-                            final payerName = group.memberName(
-                              expense.paidByUserId,
-                            );
-                            final subtitle = [
-                              'Pago por $payerName',
-                              if (expense.isInstallment)
-                                'Parcela ${expense.installmentLabel}',
-                              expense.splitType.label,
-                              dateFormat.format(expense.date),
-                              if (expense.paymentMethodName != null)
-                                expense.paymentMethodName!,
-                            ].join(' • ');
-
-                            return Material(
-                              color: rowBgColor,
-                              child: InkWell(
-                                onTap: () => context.push(
-                                  '/expense-detail',
-                                  extra: ExpenseDetailArgs(
-                                    expense: expense,
-                                    group: group,
-                                  ),
-                                ),
-                                child: Container(
-                                  decoration: BoxDecoration(
-                                    border: Border(
-                                      left: BorderSide(
-                                        color: statusBorderColor,
-                                        width: 4,
-                                      ),
+                        )
+                      else
+                        Card(
+                          clipBehavior: Clip.antiAlias,
+                          child: Column(
+                            children: [
+                              for (var i = 0; i < groupedItems.length; i++) ...[
+                                if (i > 0)
+                                  Divider(
+                                    height: 1,
+                                    color: AppTheme.stripeDividerColor(
+                                      theme.brightness,
                                     ),
                                   ),
-                                  padding: const EdgeInsets.fromLTRB(
-                                    10,
-                                    12,
-                                    6,
-                                    12,
-                                  ),
-                                  child: Row(
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.start,
+                                Builder(
+                                  builder: (context) {
+                                    final listItem = groupedItems[i];
+                                    if (listItem is InstallmentGroupExpenseItem) {
+                                      return GroupInstallmentAccordionTile(
+                                        key: ValueKey(
+                                          'inst_${listItem.installmentGroupId}',
+                                        ),
+                                        item: listItem,
+                                        group: group,
+                                        isStriped: i.isOdd,
+                                        onOpenPurchaseDetails: () =>
+                                            context.push(
+                                              '/expense-detail',
+                                              extra: ExpenseDetailArgs(
+                                                expense: listItem
+                                                    .representativeExpense,
+                                                group: group,
+                                              ),
+                                            ),
+                                        onOpenInstallmentDetails: (inst) =>
+                                            context.push(
+                                              '/expense-detail',
+                                              extra: ExpenseDetailArgs(
+                                                expense: inst,
+                                                group: group,
+                                              ),
+                                            ),
+                                        onEditInstallment: (inst) =>
+                                            context.push(
+                                              '/expense-form',
+                                              extra: ExpenseFormArgs(
+                                                group: group,
+                                                existing: inst,
+                                              ),
+                                            ),
+                                        onDeleteInstallment: (inst) =>
+                                            handleGroupExpenseDeletion(
+                                              context: context,
+                                              ref: ref,
+                                              group: group,
+                                              expense: inst,
+                                              allGroupExpenses: expenses,
+                                            ),
+                                      );
+                                    }
+
+                                    final expense =
+                                        (listItem as SingleGroupExpenseItem)
+                                            .expense;
+                                    final isStriped = i.isOdd;
+                                    final isDark =
+                                        theme.brightness == Brightness.dark;
+                                    final rowBgColor = isStriped
+                                        ? AppTheme.stripeColor(theme.brightness)
+                                        : theme.colorScheme.surface;
+                                    final statusBorderColor =
+                                        AppTheme.expenseStatusBorderColor(
+                                          isPaid: expense.isPaid,
+                                          isInstallment: expense.isInstallment,
+                                          brightness: theme.brightness,
+                                        );
+                                    final payerName = group.memberName(
+                                      expense.paidByUserId,
+                                    );
+                                    final subtitle = [
+                                      'Pago por $payerName',
+                                      if (expense.isInstallment)
+                                        'Parcela ${expense.installmentLabel}',
+                                      expense.splitType.label,
+                                      dateFormat.format(expense.date),
+                                      if (expense.paymentMethodName != null)
+                                        expense.paymentMethodName!,
+                                    ].join(' • ');
+
+                                    return Material(
+                                      color: rowBgColor,
+                                      child: InkWell(
+                                        onTap: () => context.push(
+                                          '/expense-detail',
+                                          extra: ExpenseDetailArgs(
+                                            expense: expense,
+                                            group: group,
+                                          ),
+                                        ),
+                                        child: Container(
+                                          decoration: BoxDecoration(
+                                            border: Border(
+                                              left: BorderSide(
+                                                color: statusBorderColor,
+                                                width: 4,
+                                              ),
+                                            ),
+                                          ),
+                                          padding: const EdgeInsets.fromLTRB(
+                                            10,
+                                            12,
+                                            6,
+                                            12,
+                                          ),
+                                          child: Row(
+                                            crossAxisAlignment:
+                                                CrossAxisAlignment.start,
                                     children: [
                                       Container(
                                         width: 38,
@@ -1593,6 +1649,10 @@ class GroupDetailScreen extends ConsumerWidget {
                     ],
                   ),
                 ),
+                    ],
+                  );
+                },
+              ),
             ],
           ),
         );
