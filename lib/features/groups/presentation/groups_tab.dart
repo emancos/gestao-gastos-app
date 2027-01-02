@@ -4,7 +4,11 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../../core/ui/web_desktop_helpers.dart';
 import '../../auth/presentation/auth_providers.dart';
+import '../../expenses/presentation/expense_providers.dart';
+import '../../payment_methods/presentation/payment_method_providers.dart';
 import '../data/group_repository.dart';
+import '../domain/group.dart';
+import '../domain/group_member_transfer.dart';
 import 'group_providers.dart';
 
 class GroupsTab extends ConsumerWidget {
@@ -50,21 +54,36 @@ class GroupsTab extends ConsumerWidget {
     }
 
     try {
+      final userName = appUser?.name ?? authUser.displayName ?? 'Usuário';
       final groupId = await ref
           .read(groupRepositoryProvider)
           .joinGroupByCode(
             inviteCode: codeController.text,
             userId: authUser.uid,
-            userName: appUser?.name ?? authUser.displayName ?? 'Usuário',
+            userName: userName,
             userEmail: appUser?.email ?? authUser.email ?? '',
           );
 
+      // Força reavaliação imediata dos streams do grupo com a chave recém-salva
+      ref.invalidate(groupExpensesProvider(groupId));
+      ref.invalidate(groupPaymentMethodsProvider(groupId));
+
+      if (context.mounted) {
+        await _maybeOfferGuestReplacement(
+          context: context,
+          ref: ref,
+          groupId: groupId,
+          userId: authUser.uid,
+          userName: userName,
+        );
+      }
+
       if (context.mounted) {
         if (isWebDesktopLayout(context)) {
-      context.go('/groups/$groupId');
-    } else {
-      context.push('/groups/$groupId');
-    }
+          context.go('/groups/$groupId');
+        } else {
+          context.push('/groups/$groupId');
+        }
       }
     } on GroupActionException catch (e) {
       if (context.mounted) {
@@ -83,6 +102,133 @@ class GroupsTab extends ConsumerWidget {
       }
     } finally {
       codeController.dispose();
+    }
+  }
+
+  /// Se o grupo recém-ingressado tiver participantes convidados manuais
+  /// (`isGuest == true`), pergunta se o usuário já estava cadastrado
+  /// manualmente (ex.: "Raquel" -> "Raquel Costa") para substituir e transferir
+  /// automaticamente todas as contas antigas.
+  Future<void> _maybeOfferGuestReplacement({
+    required BuildContext context,
+    required WidgetRef ref,
+    required String groupId,
+    required String userId,
+    required String userName,
+  }) async {
+    Group? group;
+    try {
+      group = await ref
+          .read(groupRepositoryProvider)
+          .watchGroup(groupId)
+          .first
+          .timeout(const Duration(seconds: 4));
+    } catch (_) {
+      return;
+    }
+
+    if (group == null || !context.mounted) return;
+    final guests = group.guestMembers;
+    if (guests.isEmpty) return;
+
+    final suggested = GroupMemberTransferHelper.findSuggestedGuestMatch(
+      userName: userName,
+      guests: guests,
+    );
+
+    final orderedGuests = <GroupMember>[
+      ?suggested,
+      ...guests.where((g) => g.id != suggested?.id),
+    ];
+
+    final chosenGuest = await showDialog<GroupMember?>(
+      context: context,
+      builder: (dialogContext) {
+        final theme = Theme.of(dialogContext);
+        return AlertDialog(
+          title: const Text('Você já estava neste grupo?'),
+          content: SizedBox(
+            width: 380,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(
+                  'Se você já havia sido adicionado(a) manualmente, selecione seu nome abaixo para substituir o convidado e vincular todas as contas à sua conta ($userName).',
+                  style: theme.textTheme.bodyMedium,
+                ),
+                const SizedBox(height: 12),
+                ConstrainedBox(
+                  constraints: const BoxConstraints(maxHeight: 240),
+                  child: ListView.separated(
+                    shrinkWrap: true,
+                    itemCount: orderedGuests.length,
+                    separatorBuilder: (_, _) => const Divider(height: 1),
+                    itemBuilder: (_, index) {
+                      final guest = orderedGuests[index];
+                      final isSuggested = guest.id == suggested?.id;
+                      return ListTile(
+                        contentPadding: const EdgeInsets.symmetric(
+                          horizontal: 6,
+                        ),
+                        leading: Icon(
+                          isSuggested
+                              ? Icons.auto_awesome_rounded
+                              : Icons.person_outline_rounded,
+                          color: isSuggested ? theme.colorScheme.primary : null,
+                        ),
+                        title: Text(guest.name),
+                        subtitle: isSuggested
+                            ? const Text('Sugestão pelo seu nome')
+                            : const Text('Participante manual'),
+                        trailing: const Icon(Icons.swap_horiz_rounded),
+                        onTap: () => Navigator.pop(dialogContext, guest),
+                      );
+                    },
+                  ),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext, null),
+              child: const Text('Não, sou novo participante'),
+            ),
+          ],
+        );
+      },
+    );
+
+    if (chosenGuest == null || !context.mounted) return;
+
+    try {
+      final result = await ref
+          .read(groupRepositoryProvider)
+          .mergeGuestIntoMember(
+            groupId: groupId,
+            guestId: chosenGuest.id,
+            targetMemberId: userId,
+            targetMemberName: userName,
+            actorUserId: userId,
+          );
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              '"${chosenGuest.name}" substituído por "$userName" (${result.expensesUpdated} despesa(s) transferida(s)).',
+            ),
+          ),
+        );
+      }
+    } catch (e) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Não foi possível vincular as contas agora: $e'),
+          ),
+        );
+      }
     }
   }
 

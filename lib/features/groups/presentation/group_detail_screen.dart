@@ -21,6 +21,7 @@ import '../../expenses/presentation/expense_form_screen.dart';
 import '../../expenses/presentation/expense_providers.dart';
 import '../../payment_methods/domain/payment_method.dart';
 import '../../payment_methods/presentation/payment_method_providers.dart';
+import '../data/group_repository.dart';
 import '../domain/group.dart';
 import '../domain/settlement.dart';
 import 'group_providers.dart';
@@ -216,11 +217,381 @@ class GroupDetailScreen extends ConsumerWidget {
     }
   }
 
+  Future<void> _openUnlockGroupDialog(
+    BuildContext context,
+    WidgetRef ref,
+    Group group,
+    String currentUserId,
+  ) async {
+    final controller = TextEditingController();
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Inserir chave do grupo'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            const Text(
+              'Peça ao criador do grupo para tocar em "Copiar convite" e cole o texto completo abaixo (CODIGO.CHAVE).',
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: controller,
+              autofocus: true,
+              decoration: const InputDecoration(
+                labelText: 'Convite completo do grupo',
+                hintText: 'Ex: XPAHFS.abc123...',
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('Cancelar'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('Desbloquear'),
+          ),
+        ],
+      ),
+    );
+
+    if (confirmed != true || controller.text.trim().isEmpty) {
+      controller.dispose();
+      return;
+    }
+
+    try {
+      await GroupVaultService().unlockGroupWithInvite(
+        uid: currentUserId,
+        groupId: group.id,
+        expectedInviteCode: group.inviteCode,
+        keyCheck: group.keyCheck,
+        rawInviteInput: controller.text,
+      );
+      ref.invalidate(groupExpensesProvider(group.id));
+      ref.invalidate(groupPaymentMethodsProvider(group.id));
+      ref.invalidate(unencryptedGroupExpensesCountProvider(group.id));
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Grupo desbloqueado! Carregando despesas...'),
+          ),
+        );
+      }
+    } catch (e) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('$e'),
+            backgroundColor: Theme.of(context).colorScheme.error,
+          ),
+        );
+      }
+    } finally {
+      controller.dispose();
+    }
+  }
+
+  Future<void> _confirmLeaveGroup(
+    BuildContext context,
+    WidgetRef ref,
+    Group group,
+    String currentUserId,
+    int myNetBalanceCents,
+  ) async {
+    if (myNetBalanceCents != 0) {
+      final status = myNetBalanceCents > 0
+          ? 'você ainda tem ${CurrencyUtils.formatCents(myNetBalanceCents)} a receber'
+          : 'você ainda deve ${CurrencyUtils.formatCents(myNetBalanceCents.abs())}';
+      await showDialog<void>(
+        context: context,
+        builder: (dialogContext) => AlertDialog(
+          title: const Text('Não é possível sair agora'),
+          content: Text(
+            'Para sair de "${group.name}", seu saldo no grupo precisa estar quitado. No momento $status.',
+          ),
+          actions: [
+            FilledButton(
+              onPressed: () => Navigator.pop(dialogContext),
+              child: const Text('Entendi'),
+            ),
+          ],
+        ),
+      );
+      return;
+    }
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Sair do grupo'),
+        content: Text(
+          'Deseja realmente sair de "${group.name}"? Você deixará de ver as despesas deste grupo até receber um novo convite.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('Cancelar'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(
+              backgroundColor: Theme.of(dialogContext).colorScheme.error,
+              foregroundColor: Theme.of(dialogContext).colorScheme.onError,
+            ),
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('Sair do grupo'),
+          ),
+        ],
+      ),
+    );
+
+    if (confirmed != true) return;
+
+    try {
+      await ref
+          .read(groupRepositoryProvider)
+          .leaveGroup(groupId: group.id, userId: currentUserId);
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Você saiu do grupo "${group.name}".')),
+        );
+        context.go('/home');
+      }
+    } on GroupActionException catch (e) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(e.message),
+            backgroundColor: Theme.of(context).colorScheme.error,
+          ),
+        );
+      }
+    } catch (e) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Erro ao sair do grupo: $e')),
+        );
+      }
+    }
+  }
+
+  Future<void> _openGuestActionsSheet({
+    required BuildContext context,
+    required WidgetRef ref,
+    required Group group,
+    required GroupMember guest,
+    required int guestBalanceCents,
+    required String? currentUserId,
+  }) async {
+    final realMembers = group.realMembers;
+    final action = await showModalBottomSheet<String>(
+      context: context,
+      useSafeArea: true,
+      builder: (sheetContext) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 16, 16, 20),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                guest.name,
+                style: Theme.of(sheetContext).textTheme.titleLarge?.copyWith(
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                'Participante adicionado manualmente (sem conta vinculada).',
+                style: Theme.of(sheetContext).textTheme.bodySmall?.copyWith(
+                  color: Theme.of(sheetContext).colorScheme.onSurfaceVariant,
+                ),
+              ),
+              const SizedBox(height: 12),
+              if (realMembers.isNotEmpty)
+                ListTile(
+                  leading: const Icon(Icons.swap_horiz_rounded),
+                  title: const Text('Substituir por membro do grupo'),
+                  subtitle: const Text(
+                    'Transfere todas as despesas, divisões, quitações e cartões para um membro com conta.',
+                  ),
+                  onTap: () => Navigator.pop(sheetContext, 'merge'),
+                ),
+              ListTile(
+                leading: Icon(
+                  Icons.person_remove_outlined,
+                  color: Theme.of(sheetContext).colorScheme.error,
+                ),
+                title: Text(
+                  'Remover convidado',
+                  style: TextStyle(
+                    color: Theme.of(sheetContext).colorScheme.error,
+                  ),
+                ),
+                subtitle: Text(
+                  guestBalanceCents == 0
+                      ? 'Remove este participante manual do grupo.'
+                      : 'Saldo pendente de ${CurrencyUtils.formatCents(guestBalanceCents.abs())} — substitua por um membro ou quite antes de remover.',
+                ),
+                onTap: () => Navigator.pop(sheetContext, 'remove'),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+
+    if (action == null || !context.mounted) return;
+
+    if (action == 'merge') {
+      if (currentUserId == null) return;
+      final target = await showDialog<GroupMember>(
+        context: context,
+        builder: (dialogContext) => AlertDialog(
+          title: Text('Substituir "${guest.name}" por:'),
+          content: SizedBox(
+            width: 360,
+            child: ListView.separated(
+              shrinkWrap: true,
+              itemCount: realMembers.length,
+              separatorBuilder: (_, _) => const Divider(height: 1),
+              itemBuilder: (_, index) {
+                final member = realMembers[index];
+                return ListTile(
+                  leading: const Icon(Icons.verified_user_outlined),
+                  title: Text(member.name),
+                  subtitle: member.email != null ? Text(member.email!) : null,
+                  onTap: () => Navigator.pop(dialogContext, member),
+                );
+              },
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext),
+              child: const Text('Cancelar'),
+            ),
+          ],
+        ),
+      );
+
+      if (target == null || !context.mounted) return;
+
+      final messenger = ScaffoldMessenger.of(context);
+      final errorColor = Theme.of(context).colorScheme.error;
+      messenger.showSnackBar(
+        SnackBar(
+          content: Text(
+            'Transferindo contas de "${guest.name}" para "${target.name}"...',
+          ),
+        ),
+      );
+
+      try {
+        final res = await ref
+            .read(groupRepositoryProvider)
+            .mergeGuestIntoMember(
+              groupId: group.id,
+              guestId: guest.id,
+              targetMemberId: target.id,
+              targetMemberName: target.name,
+              actorUserId: currentUserId,
+            );
+        messenger.hideCurrentSnackBar();
+        messenger.showSnackBar(
+          SnackBar(
+            content: Text(
+              '"${guest.name}" substituído por "${target.name}" (${res.expensesUpdated} despesa(s), ${res.settlementsUpdated} quitação(ões), ${res.methodsUpdated} cartão(ões)).',
+            ),
+          ),
+        );
+      } catch (e) {
+        messenger.hideCurrentSnackBar();
+        messenger.showSnackBar(
+          SnackBar(
+            content: Text('Erro ao substituir convidado: $e'),
+            backgroundColor: errorColor,
+          ),
+        );
+      }
+      return;
+    }
+
+    if (action == 'remove') {
+      if (guestBalanceCents != 0) {
+        await showDialog<void>(
+          context: context,
+          builder: (dialogContext) => AlertDialog(
+            title: const Text('Não é possível remover'),
+            content: Text(
+              '"${guest.name}" ainda possui saldo pendente de ${CurrencyUtils.formatCents(guestBalanceCents.abs())}. Use "Substituir por membro do grupo" ou quite as pendências antes de remover.',
+            ),
+            actions: [
+              FilledButton(
+                onPressed: () => Navigator.pop(dialogContext),
+                child: const Text('Entendi'),
+              ),
+            ],
+          ),
+        );
+        return;
+      }
+
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (dialogContext) => AlertDialog(
+          title: const Text('Remover convidado'),
+          content: Text(
+            'Deseja remover "${guest.name}" da lista de participantes deste grupo?',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext, false),
+              child: const Text('Cancelar'),
+            ),
+            FilledButton(
+              style: FilledButton.styleFrom(
+                backgroundColor: Theme.of(dialogContext).colorScheme.error,
+                foregroundColor: Theme.of(dialogContext).colorScheme.onError,
+              ),
+              onPressed: () => Navigator.pop(dialogContext, true),
+              child: const Text('Remover'),
+            ),
+          ],
+        ),
+      );
+
+      if (confirmed != true) return;
+      try {
+        await ref
+            .read(groupRepositoryProvider)
+            .removeGuestMember(groupId: group.id, guestId: guest.id);
+        if (context.mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text('"${guest.name}" removido do grupo.')),
+          );
+        }
+      } catch (e) {
+        if (context.mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text('Erro ao remover convidado: $e')),
+          );
+        }
+      }
+    }
+  }
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final groupAsync = ref.watch(groupByIdProvider(groupId));
     final expensesAsync = ref.watch(groupExpensesProvider(groupId));
     final settlementsAsync = ref.watch(groupSettlementsProvider(groupId));
+    final unencryptedCount =
+        ref.watch(unencryptedGroupExpensesCountProvider(groupId)).value ?? 0;
     final theme = Theme.of(context);
     final financialColors = theme.extension<FinancialColors>();
     final dateFormat = DateFormat('dd/MM/yyyy');
@@ -276,6 +647,11 @@ class GroupDetailScreen extends ConsumerWidget {
         final currentUserId = ref.watch(authStateProvider).value?.uid;
         final isCreator =
             currentUserId != null && group.createdBy == currentUserId;
+        final groupKey = PersonalVaultSession.instance.groupKeyFor(group.id);
+        final isLockedGroup = group.encEnabled && groupKey == null;
+        final myNetBalanceCents = currentUserId != null
+            ? (netBalances[currentUserId] ?? 0)
+            : 0;
 
         return Scaffold(
           appBar: AppBar(
@@ -307,17 +683,36 @@ class GroupDetailScreen extends ConsumerWidget {
                     group,
                     simplifiedTransfers,
                   ),
+                )
+              else if (currentUserId != null)
+                IconButton(
+                  tooltip: 'Sair do grupo',
+                  icon: Icon(
+                    Icons.exit_to_app_rounded,
+                    color: myNetBalanceCents == 0
+                        ? theme.colorScheme.error
+                        : theme.colorScheme.onSurfaceVariant,
+                  ),
+                  onPressed: () => _confirmLeaveGroup(
+                    context,
+                    ref,
+                    group,
+                    currentUserId,
+                    myNetBalanceCents,
+                  ),
                 ),
             ],
           ),
-          floatingActionButton: FloatingActionButton.extended(
-            onPressed: () => context.push(
-              '/expense-form',
-              extra: ExpenseFormArgs(group: group),
-            ),
-            icon: const Icon(Icons.add),
-            label: const Text('Nova despesa'),
-          ),
+          floatingActionButton: isLockedGroup
+              ? null
+              : FloatingActionButton.extended(
+                  onPressed: () => context.push(
+                    '/expense-form',
+                    extra: ExpenseFormArgs(group: group),
+                  ),
+                  icon: const Icon(Icons.add),
+                  label: const Text('Nova despesa'),
+                ),
           body: ListView(
             padding: const EdgeInsets.fromLTRB(16, 16, 16, 96),
             children: [
@@ -340,127 +735,249 @@ class GroupDetailScreen extends ConsumerWidget {
                         ),
                       ),
                       const SizedBox(height: 10),
-                      Builder(
-                        builder: (context) {
-                          final groupKey = PersonalVaultSession.instance
-                              .groupKeyFor(group.id);
-                          final hasE2e = groupKey != null;
-
-                          return Wrap(
-                            spacing: 8,
-                            runSpacing: 8,
+                      if (isLockedGroup && currentUserId != null)
+                        Container(
+                          width: double.infinity,
+                          padding: const EdgeInsets.all(12),
+                          decoration: BoxDecoration(
+                            color: theme.colorScheme.errorContainer,
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              ActionChip(
-                                avatar: Icon(
-                                  hasE2e
-                                      ? Icons.lock_rounded
-                                      : Icons.copy_rounded,
-                                  size: 16,
-                                ),
-                                label: Text(
-                                  'Código: ${group.inviteCode}',
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                ),
-                                onPressed: () {
-                                  final textToCopy = hasE2e
-                                      ? GroupVaultService.formatEncryptedInvite(
-                                          inviteCode: group.inviteCode,
-                                          groupKey: groupKey,
-                                        )
-                                      : group.inviteCode;
-                                  Clipboard.setData(
-                                    ClipboardData(text: textToCopy),
-                                  );
-                                  ScaffoldMessenger.of(context).showSnackBar(
-                                    SnackBar(
-                                      content: Text(
-                                        hasE2e
-                                            ? 'Convite criptografado copiado! Compartilhe com os participantes.'
-                                            : 'Código de convite copiado!',
-                                      ),
+                              Row(
+                                children: [
+                                  Icon(
+                                    Icons.lock_outline_rounded,
+                                    size: 18,
+                                    color: theme.colorScheme.onErrorContainer,
+                                  ),
+                                  const SizedBox(width: 8),
+                                  Expanded(
+                                    child: Text(
+                                      'Grupo criptografado sem chave neste dispositivo',
+                                      style: theme.textTheme.titleSmall
+                                          ?.copyWith(
+                                            fontWeight: FontWeight.bold,
+                                            color: theme
+                                                .colorScheme
+                                                .onErrorContainer,
+                                          ),
                                     ),
-                                  );
-                                },
+                                  ),
+                                ],
                               ),
-                              if (!hasE2e && currentUserId != null)
+                              const SizedBox(height: 6),
+                              Text(
+                                'Para ver as despesas criptografadas e lançar novas contas com segurança, cole o convite completo (CODIGO.CHAVE) enviado pelo criador.',
+                                style: theme.textTheme.bodySmall?.copyWith(
+                                  color: theme.colorScheme.onErrorContainer,
+                                ),
+                              ),
+                              const SizedBox(height: 10),
+                              FilledButton.icon(
+                                onPressed: () => _openUnlockGroupDialog(
+                                  context,
+                                  ref,
+                                  group,
+                                  currentUserId,
+                                ),
+                                icon: const Icon(Icons.key_rounded, size: 18),
+                                label: const Text('Inserir chave do grupo'),
+                              ),
+                            ],
+                          ),
+                        )
+                      else
+                        Builder(
+                          builder: (context) {
+                            final hasE2e = groupKey != null;
+
+                            return Wrap(
+                              spacing: 8,
+                              runSpacing: 8,
+                              children: [
                                 ActionChip(
-                                  avatar: const Icon(
-                                    Icons.enhanced_encryption_outlined,
+                                  avatar: Icon(
+                                    hasE2e
+                                        ? Icons.lock_rounded
+                                        : Icons.copy_rounded,
                                     size: 16,
                                   ),
-                                  label: const Text(
-                                    'Criptografar grupo',
+                                  label: Text(
+                                    hasE2e
+                                        ? 'Copiar convite (${group.inviteCode})'
+                                        : 'Código: ${group.inviteCode}',
                                     maxLines: 1,
                                     overflow: TextOverflow.ellipsis,
                                   ),
-                                  onPressed: () async {
-                                    final messenger = ScaffoldMessenger.of(
-                                      context,
+                                  onPressed: () {
+                                    final textToCopy = hasE2e
+                                        ? GroupVaultService.formatEncryptedInvite(
+                                            inviteCode: group.inviteCode,
+                                            groupKey: groupKey,
+                                          )
+                                        : group.inviteCode;
+                                    Clipboard.setData(
+                                      ClipboardData(text: textToCopy),
                                     );
-                                    messenger.showSnackBar(
-                                      const SnackBar(
+                                    ScaffoldMessenger.of(context).showSnackBar(
+                                      SnackBar(
                                         content: Text(
-                                          'Ativando criptografia e migrando despesas do grupo...',
+                                          hasE2e
+                                              ? 'Convite completo copiado! Envie o texto inteiro para o participante colar.'
+                                              : 'Código de convite copiado!',
                                         ),
                                       ),
                                     );
-                                    try {
-                                      final res = await GroupVaultService()
-                                          .migrateExistingGroup(
-                                            uid: currentUserId,
-                                            groupId: group.id,
-                                          );
-                                      final invite =
-                                          GroupVaultService.formatEncryptedInvite(
-                                            inviteCode: group.inviteCode,
-                                            groupKey: res.groupKey,
-                                          );
-                                      await Clipboard.setData(
-                                        ClipboardData(text: invite),
-                                      );
-                                      messenger.hideCurrentSnackBar();
-                                      messenger.showSnackBar(
-                                        SnackBar(
-                                          content: Text(
-                                            'Grupo criptografado (${res.migratedDocs} registro(s))! Novo convite copiado.',
-                                          ),
-                                        ),
-                                      );
-                                    } catch (e) {
-                                      messenger.hideCurrentSnackBar();
-                                      messenger.showSnackBar(
-                                        SnackBar(
-                                          content: Text(
-                                            'Erro ao criptografar grupo: $e',
-                                          ),
-                                        ),
-                                      );
-                                    }
                                   },
                                 ),
-                            ],
-                          );
-                        },
-                      ),
+                                if (!group.encEnabled &&
+                                    !hasE2e &&
+                                    currentUserId != null)
+                                  ActionChip(
+                                    avatar: const Icon(
+                                      Icons.enhanced_encryption_outlined,
+                                      size: 16,
+                                    ),
+                                    label: const Text(
+                                      'Criptografar grupo',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                    onPressed: () async {
+                                      final messenger = ScaffoldMessenger.of(
+                                        context,
+                                      );
+                                      messenger.showSnackBar(
+                                        const SnackBar(
+                                          content: Text(
+                                            'Ativando criptografia e migrando despesas do grupo...',
+                                          ),
+                                        ),
+                                      );
+                                      try {
+                                        final res = await GroupVaultService()
+                                            .migrateExistingGroup(
+                                              uid: currentUserId,
+                                              groupId: group.id,
+                                            );
+                                        final invite =
+                                            GroupVaultService.formatEncryptedInvite(
+                                              inviteCode: group.inviteCode,
+                                              groupKey: res.groupKey,
+                                            );
+                                        await Clipboard.setData(
+                                          ClipboardData(text: invite),
+                                        );
+                                        messenger.hideCurrentSnackBar();
+                                        messenger.showSnackBar(
+                                          SnackBar(
+                                            content: Text(
+                                              'Grupo criptografado (${res.migratedDocs} registro(s))! Novo convite copiado.',
+                                            ),
+                                          ),
+                                        );
+                                      } catch (e) {
+                                        messenger.hideCurrentSnackBar();
+                                        messenger.showSnackBar(
+                                          SnackBar(
+                                            content: Text(
+                                              'Erro ao criptografar grupo: $e',
+                                            ),
+                                          ),
+                                        );
+                                      }
+                                    },
+                                  ),
+                                if (hasE2e &&
+                                    unencryptedCount > 0 &&
+                                    currentUserId != null)
+                                  ActionChip(
+                                    avatar: const Icon(
+                                      Icons.shield_outlined,
+                                      size: 16,
+                                    ),
+                                    label: Text(
+                                      'Criptografar pendentes ($unencryptedCount)',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                    onPressed: () async {
+                                      final messenger = ScaffoldMessenger.of(
+                                        context,
+                                      );
+                                      messenger.showSnackBar(
+                                        const SnackBar(
+                                          content: Text(
+                                            'Criptografando registros pendentes com a chave do grupo...',
+                                          ),
+                                        ),
+                                      );
+                                      try {
+                                        final res = await GroupVaultService()
+                                            .migrateExistingGroup(
+                                              uid: currentUserId,
+                                              groupId: group.id,
+                                            );
+                                        messenger.hideCurrentSnackBar();
+                                        messenger.showSnackBar(
+                                          SnackBar(
+                                            content: Text(
+                                              '${res.migratedDocs} registro(s) criptografado(s) com sucesso!',
+                                            ),
+                                          ),
+                                        );
+                                      } catch (e) {
+                                        messenger.hideCurrentSnackBar();
+                                        messenger.showSnackBar(
+                                          SnackBar(
+                                            content: Text(
+                                              'Erro ao criptografar pendentes: $e',
+                                            ),
+                                          ),
+                                        );
+                                      }
+                                    },
+                                  ),
+                              ],
+                            );
+                          },
+                        ),
                       const SizedBox(height: 12),
                       Wrap(
                         spacing: 8,
                         runSpacing: 6,
-                        children: group.sortedMembers
-                            .map(
-                              (member) => Chip(
-                                visualDensity: VisualDensity.compact,
-                                avatar: Icon(
-                                  member.isGuest
-                                      ? Icons.person_outline
-                                      : Icons.verified_user_outlined,
-                                  size: 16,
-                                ),
-                                label: Text(member.name),
+                        children: group.sortedMembers.map((member) {
+                          if (member.isGuest) {
+                            return InputChip(
+                              visualDensity: VisualDensity.compact,
+                              avatar: const Icon(
+                                Icons.person_outline,
+                                size: 16,
                               ),
-                            )
-                            .toList(),
+                              label: Text(member.name),
+                              tooltip: 'Toque para substituir ou remover convidado',
+                              onPressed: () => _openGuestActionsSheet(
+                                context: context,
+                                ref: ref,
+                                group: group,
+                                guest: member,
+                                guestBalanceCents: netBalances[member.id] ?? 0,
+                                currentUserId: currentUserId,
+                              ),
+                            );
+                          }
+                          return Chip(
+                            visualDensity: VisualDensity.compact,
+                            avatar: const Icon(
+                              Icons.verified_user_outlined,
+                              size: 16,
+                            ),
+                            label: Text(member.name),
+                          );
+                        }).toList(),
                       ),
                     ],
                   ),

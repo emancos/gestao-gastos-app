@@ -60,6 +60,23 @@ service cloud.firestore {
           && newData.members[request.auth.uid].isGuest == false;
       }
 
+      // Saída voluntária de um membro (exceto o criador, que exclui o grupo):
+      // só pode remover o PRÓPRIO uid de memberIds e de members.
+      function isLeaving() {
+        let newData = request.resource.data;
+        let oldData = resource.data;
+        return request.auth.uid in oldData.memberIds
+          && request.auth.uid != oldData.createdBy
+          && !(request.auth.uid in newData.memberIds)
+          && newData.memberIds.size() == oldData.memberIds.size() - 1
+          && oldData.memberIds.toSet().difference(newData.memberIds.toSet())
+               .hasOnly([request.auth.uid])
+          && newData.diff(oldData).affectedKeys()
+               .hasOnly(['memberIds', 'members', 'updatedAt'])
+          && oldData.members.diff(newData.members).affectedKeys()
+               .hasOnly([request.auth.uid]);
+      }
+
       // Edição por quem já é membro (nome, descrição, convidados, ativação de criptografia).
       // Não permite alterar createdBy, inviteCode nem a lista memberIds.
       function isMemberEditing() {
@@ -89,7 +106,7 @@ service cloud.firestore {
         && request.resource.data.memberIds == [request.auth.uid]
         && request.auth.uid in request.resource.data.members.keys();
 
-      allow update: if isSignedIn() && (isJoining() || isMemberEditing());
+      allow update: if isSignedIn() && (isJoining() || isLeaving() || isMemberEditing());
 
       // Somente quem criou o grupo pode excluí-lo.
       allow delete: if isSignedIn() && resource.data.createdBy == request.auth.uid;
