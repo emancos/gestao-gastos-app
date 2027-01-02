@@ -39,6 +39,8 @@ class Group {
     required this.members,
     this.description,
     this.createdAt,
+    this.encEnabled = false,
+    this.keyCheck,
   });
 
   final String id;
@@ -49,12 +51,20 @@ class Group {
   final List<String> memberIds;
   final Map<String, GroupMember> members;
   final DateTime? createdAt;
+  final bool encEnabled;
+  final Map<String, dynamic>? keyCheck;
 
   List<GroupMember> get sortedMembers {
     final list = members.values.toList();
     list.sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
     return list;
   }
+
+  List<GroupMember> get guestMembers =>
+      sortedMembers.where((m) => m.isGuest).toList(growable: false);
+
+  List<GroupMember> get realMembers =>
+      sortedMembers.where((m) => !m.isGuest).toList(growable: false);
 
   String memberName(String memberId) => members[memberId]?.name ?? 'Membro';
 
@@ -75,6 +85,7 @@ class Group {
     }
 
     final createdAtRaw = data['createdAt'];
+    final rawKeyCheck = data['keyCheck'];
 
     return Group(
       id: doc.id,
@@ -85,6 +96,10 @@ class Group {
       memberIds: rawMemberIds.map((e) => e.toString()).toList(growable: false),
       members: parsedMembers,
       createdAt: createdAtRaw is Timestamp ? createdAtRaw.toDate() : null,
+      encEnabled: (data['encEnabled'] as bool?) ?? (rawKeyCheck is Map),
+      keyCheck: rawKeyCheck is Map
+          ? Map<String, dynamic>.from(rawKeyCheck)
+          : null,
     );
   }
 }

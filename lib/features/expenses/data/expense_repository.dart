@@ -50,17 +50,44 @@ class ExpenseRepository {
           final groupKey = PersonalVaultSession.instance.groupKeyFor(groupId);
           final results = <Expense>[];
           for (final doc in snapshot.docs) {
-            final unpacked = await VaultFirestoreCodec.unpack(
-              uid: groupId,
-              rawData: doc.data(),
-              explicitDek: groupKey,
-            );
-            results.add(
-              Expense.fromMap(doc.id, unpacked, fallbackGroupId: groupId),
-            );
+            final rawData = doc.data();
+            final isEncrypted =
+                (rawData['encVersion'] as num?)?.toInt() == 1 &&
+                rawData['enc'] is Map;
+            if (isEncrypted && groupKey == null) {
+              // Membro ainda sem a chave do grupo: ignora silenciosamente os
+              // registros cifrados até ele desbloquear com o convite completo.
+              continue;
+            }
+            try {
+              final unpacked = await VaultFirestoreCodec.unpack(
+                uid: groupId,
+                rawData: rawData,
+                explicitDek: groupKey,
+              );
+              results.add(
+                Expense.fromMap(doc.id, unpacked, fallbackGroupId: groupId),
+              );
+            } catch (_) {
+              // Evita derrubar o stream inteiro caso algum documento esteja com chave incompatível.
+            }
           }
           return results;
         });
+  }
+
+  /// Conta quantas despesas do grupo ainda estão sem `encVersion == 1`
+  /// (útil para exibir o botão "Criptografar pendentes" em grupos já criptografados).
+  Stream<int> watchUnencryptedGroupExpensesCount(String groupId) {
+    return _groupCollection(groupId).snapshots().map((snapshot) {
+      var count = 0;
+      for (final doc in snapshot.docs) {
+        if ((doc.data()['encVersion'] as num?)?.toInt() != 1) {
+          count++;
+        }
+      }
+      return count;
+    });
   }
 
   /// Salva uma despesa única de forma imediata (Offline-First).

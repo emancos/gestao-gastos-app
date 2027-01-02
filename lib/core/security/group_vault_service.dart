@@ -99,6 +99,59 @@ class GroupVaultService {
         });
   }
 
+  /// Remove a cópia local e remota da chave do grupo ao sair do grupo.
+  Future<void> removeGroupKeyForUser({
+    required String uid,
+    required String groupId,
+  }) async {
+    PersonalVaultSession.instance.removeGroupKey(groupId);
+    try {
+      await _firestore
+          .collection('users')
+          .doc(uid)
+          .collection('group_keys')
+          .doc(groupId)
+          .delete();
+    } catch (_) {
+      // Ignora se a chave não existia no Firestore.
+    }
+  }
+
+  /// Valida um convite completo (`CODIGO.CHAVE`) para um grupo criptografado
+  /// ao qual o usuário já pertence, salvando a chave no cofre pessoal.
+  Future<void> unlockGroupWithInvite({
+    required String uid,
+    required String groupId,
+    required String expectedInviteCode,
+    required Map<String, dynamic>? keyCheck,
+    required String rawInviteInput,
+  }) async {
+    final parsed = parseInviteInput(rawInviteInput);
+    if (parsed.inviteCode != expectedInviteCode.trim().toUpperCase()) {
+      throw const VaultException(
+        'O código informado não pertence a este grupo.',
+      );
+    }
+    final groupKey = parsed.groupKey;
+    if (groupKey == null) {
+      throw const VaultException(
+        'Cole o convite completo (com a chave após o ponto) copiado pelo criador do grupo.',
+      );
+    }
+    if (keyCheck != null) {
+      final valid = await PersonalVaultCrypto.verifyKeyCheck(
+        keyCheck,
+        groupKey,
+      );
+      if (!valid) {
+        throw const VaultException(
+          'A chave de criptografia do convite é inválida.',
+        );
+      }
+    }
+    await saveGroupKeyForUser(uid: uid, groupId: groupId, groupKey: groupKey);
+  }
+
   /// Carrega todas as chaves de grupo do usuário a partir do Cofre Pessoal
   /// (`users/<uid>/group_keys`) para a sessão em memória.
   Future<int> loadAllUserGroupKeys({required String uid}) async {

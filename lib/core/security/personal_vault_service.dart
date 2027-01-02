@@ -381,6 +381,15 @@ class PersonalVaultSession {
     _groupKeys[groupId] = Uint8List.fromList(key);
   }
 
+  void removeGroupKey(String groupId) {
+    final removed = _groupKeys.remove(groupId);
+    if (removed != null) {
+      for (var i = 0; i < removed.length; i++) {
+        removed[i] = 0;
+      }
+    }
+  }
+
   void unlock(String uid, Uint8List dek) {
     if (_uid != uid) {
       _clearGroupKeys();

@@ -21,3 +21,11 @@ final groupExpensesProvider = StreamProvider.family<List<Expense>, String>((
 ) {
   return ref.watch(expenseRepositoryProvider).watchGroupExpenses(groupId);
 });
+
+final unencryptedGroupExpensesCountProvider = StreamProvider.family<int, String>(
+  (ref, groupId) {
+    return ref
+        .watch(expenseRepositoryProvider)
+        .watchUnencryptedGroupExpensesCount(groupId);
+  },
+);
