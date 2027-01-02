@@ -6,6 +6,7 @@ import '../../auth/presentation/auth_providers.dart';
 import '../../groups/domain/group.dart';
 import '../../groups/presentation/group_providers.dart';
 import '../domain/payment_method.dart';
+import '../domain/payment_method_deduplicator.dart';
 import 'payment_method_providers.dart';
 
 /// Abre o BottomSheet para cadastrar ou editar uma forma de pagamento do grupo.
@@ -68,68 +69,18 @@ class GroupPaymentMethodsScreen extends ConsumerWidget {
         authUser.displayName ??
         'Você';
 
-    final selected = await showModalBottomSheet<PaymentMethod>(
+    await showModalBottomSheet<void>(
       context: context,
       useSafeArea: true,
-      builder: (context) => SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(16, 20, 16, 20),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Text(
-                'Importar das minhas formas',
-                style: Theme.of(context).textTheme.titleLarge
-                    ?.copyWith(fontWeight: FontWeight.bold),
-              ),
-              const SizedBox(height: 6),
-              Text(
-                'Seu limite privado não será compartilhado com o grupo.',
-                style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                  color: Theme.of(context).colorScheme.onSurfaceVariant,
-                ),
-              ),
-              const SizedBox(height: 12),
-              Flexible(
-                child: ListView.separated(
-                  shrinkWrap: true,
-                  itemCount: personalMethods.length,
-                  separatorBuilder: (_, _) => const Divider(height: 1),
-                  itemBuilder: (context, index) {
-                    final method = personalMethods[index];
-                    return ListTile(
-                      leading: Icon(_iconForType(method.type)),
-                      title: Text(method.name),
-                      subtitle: Text(method.type.label),
-                      trailing: const Icon(Icons.add_circle_outline),
-                      onTap: () => Navigator.pop(context, method),
-                    );
-                  },
-                ),
-              ),
-            ],
-          ),
-        ),
+      isScrollControlled: true,
+      builder: (_) => _SharePersonalMethodsSheet(
+        group: group,
+        personalMethods: personalMethods,
+        ownerMemberId: authUser.uid,
+        ownerMemberName: ownerName,
+        iconForType: _iconForType,
       ),
     );
-
-    if (selected != null) {
-      ref
-          .read(paymentMethodRepositoryProvider)
-          .importPersonalToGroup(
-            groupId: group.id,
-            personalMethod: selected,
-            ownerMemberId: authUser.uid,
-            ownerMemberName: ownerName,
-          );
-
-      if (context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('"${selected.name}" importada para o grupo!')),
-        );
-      }
-    }
   }
 
   Future<void> _confirmDelete(
@@ -395,7 +346,28 @@ class _GroupPaymentMethodFormSheetState
       groupId: widget.group.id,
       ownerMemberId: _ownerMemberId,
       ownerMemberName: ownerName,
+      sourceMethodId: widget.existing?.sourceMethodId,
     );
+
+    final existingGroupMethods =
+        ref.read(groupPaymentMethodsProvider(widget.group.id)).value ??
+        const <PaymentMethod>[];
+    final duplicate = PaymentMethodDeduplicator.findDuplicate(
+      candidate: method,
+      existing: existingGroupMethods,
+      ignoreMethodId: widget.existing?.id,
+    );
+    if (duplicate != null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'Já existe "${duplicate.name}" cadastrado para ${ownerName ?? 'o grupo'}.',
+          ),
+          backgroundColor: Theme.of(context).colorScheme.error,
+        ),
+      );
+      return;
+    }
 
     final savedId = ref
         .read(paymentMethodRepositoryProvider)
@@ -535,6 +507,113 @@ class _GroupPaymentMethodFormSheetState
               ),
             ],
           ),
+        ),
+      ),
+    );
+  }
+}
+
+class _SharePersonalMethodsSheet extends ConsumerWidget {
+  const _SharePersonalMethodsSheet({
+    required this.group,
+    required this.personalMethods,
+    required this.ownerMemberId,
+    required this.ownerMemberName,
+    required this.iconForType,
+  });
+
+  final Group group;
+  final List<PaymentMethod> personalMethods;
+  final String ownerMemberId;
+  final String ownerMemberName;
+  final IconData Function(PaymentMethodType) iconForType;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final theme = Theme.of(context);
+    final groupMethods =
+        ref.watch(groupPaymentMethodsProvider(group.id)).value ??
+        const <PaymentMethod>[];
+    final repo = ref.read(paymentMethodRepositoryProvider);
+
+    return SafeArea(
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 20, 16, 20),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              'Meus cartões neste grupo',
+              style: theme.textTheme.titleLarge?.copyWith(
+                fontWeight: FontWeight.bold,
+              ),
+            ),
+            const SizedBox(height: 6),
+            Text(
+              'Ative os cartões que deseja compartilhar com o grupo (sem duplicidade). Seu limite privado nunca é compartilhado.',
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
+            ),
+            const SizedBox(height: 12),
+            Flexible(
+              child: ListView.separated(
+                shrinkWrap: true,
+                itemCount: personalMethods.length,
+                separatorBuilder: (_, _) => const Divider(height: 1),
+                itemBuilder: (context, index) {
+                  final method = personalMethods[index];
+                  final linked = PaymentMethodDeduplicator.findLinkedGroupMethod(
+                    personalMethod: method,
+                    ownerMemberId: ownerMemberId,
+                    groupMethods: groupMethods,
+                  );
+                  final isShared = linked != null;
+
+                  return SwitchListTile(
+                    secondary: Icon(iconForType(method.type)),
+                    title: Text(
+                      method.name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    subtitle: Text(
+                      isShared
+                          ? '${method.type.label} · Compartilhado no grupo'
+                          : method.type.label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    value: isShared,
+                    onChanged: (enable) {
+                      if (enable) {
+                        repo.sharePersonalToGroup(
+                          groupId: group.id,
+                          personalMethod: method,
+                          ownerMemberId: ownerMemberId,
+                          ownerMemberName: ownerMemberName,
+                          existingGroupMethods: groupMethods,
+                        );
+                      } else {
+                        repo.unsharePersonalFromGroup(
+                          groupId: group.id,
+                          personalMethod: method,
+                          ownerMemberId: ownerMemberId,
+                          existingGroupMethods: groupMethods,
+                        );
+                      }
+                    },
+                  );
+                },
+              ),
+            ),
+            const SizedBox(height: 12),
+            FilledButton(
+              onPressed: () => Navigator.pop(context),
+              child: const Text('Concluir'),
+            ),
+          ],
         ),
       ),
     );

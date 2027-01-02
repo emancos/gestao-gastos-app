@@ -38,6 +38,7 @@ class PaymentMethod {
     this.groupId,
     this.ownerMemberId,
     this.ownerMemberName,
+    this.sourceMethodId,
     this.createdAt,
   });
 
@@ -52,6 +53,8 @@ class PaymentMethod {
   final String? groupId;
   final String? ownerMemberId; // null = forma compartilhada do grupo
   final String? ownerMemberName;
+  /// ID da forma pessoal de origem quando compartilhada no grupo (evita duplicidade).
+  final String? sourceMethodId;
   final DateTime? createdAt;
 
   bool get isGroupMethod => groupId != null && groupId!.isNotEmpty;
@@ -164,6 +167,7 @@ class PaymentMethod {
       groupId: (data['groupId'] as String?) ?? fallbackGroupId,
       ownerMemberId: data['ownerMemberId'] as String?,
       ownerMemberName: data['ownerMemberName'] as String?,
+      sourceMethodId: data['sourceMethodId'] as String?,
       createdAt: createdAtRaw is Timestamp ? createdAtRaw.toDate() : null,
     );
   }
@@ -181,6 +185,8 @@ class PaymentMethod {
       if (groupId != null) 'groupId': groupId,
       if (isGroupMethod) 'ownerMemberId': ownerMemberId,
       if (isGroupMethod) 'ownerMemberName': ownerMemberName,
+      if (isGroupMethod && sourceMethodId != null)
+        'sourceMethodId': sourceMethodId,
       'updatedAt': FieldValue.serverTimestamp(),
       if (isNew) 'createdAt': FieldValue.serverTimestamp(),
     };
